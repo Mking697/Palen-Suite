@@ -1014,6 +1014,17 @@ async function readGemini(req: ExtractRequest, secretKey: string, model: string)
     // the "latest" alias is the default, so a 404 here means Google moved the
     // alias itself — fall back to the named model rather than a dead button
     if (res.status === 404 && model !== FALLBACK_GEMINI_MODEL) res = await call(FALLBACK_GEMINI_MODEL);
+    // a free-tier model is shared infrastructure and gets momentarily
+    // overloaded (503 "currently experiencing high demand") far more often
+    // than a paid Anthropic key ever did — one short retry on the same
+    // model, then the named fallback, before giving up and saying so
+    if (res.status === 503) {
+      await new Promise((r) => setTimeout(r, 2000));
+      res = await call(model);
+    }
+    if (res.status === 503 && model !== FALLBACK_GEMINI_MODEL) {
+      res = await call(FALLBACK_GEMINI_MODEL);
+    }
   } catch (err) {
     throw new Error(`Could not reach the vision service: ${(err as Error).message}`);
   }
