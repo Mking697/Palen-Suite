@@ -40,7 +40,7 @@ import { toXlsx, xlsxFileName, XLSX_MIME } from '../core/export/xlsx.ts';
 import { toPdfPages, pdfFileName, PDF_MIME } from '../core/export/pdf.ts';
 import { binding, environmentReport } from './config.ts';
 import { defaultSubject, parseAddresses, sendMail } from './mail.ts';
-import { extractDrawing } from './vision.ts';
+import { extractDrawing, chooseVisionProvider } from './vision.ts';
 import { dbAvailable, dbReason } from './db.ts';
 import {
   deleteJob,
@@ -369,16 +369,17 @@ const server = createServer(async (req, res) => {
       /*
        * Whether a drawing can be read, same reasoning: a boolean, never the
        * key. The Upload button says what is missing instead of accepting a
-       * file it cannot do anything with.
+       * file it cannot do anything with. Either vendor's key does it —
+       * `chooseVisionProvider` prefers Gemini (free) when both are set.
        */
-      const vision = !!process.env.ANTHROPIC_API_KEY;
+      const vision = !!chooseVisionProvider(process.env);
       return json(res, 200, {
         accounts,
         accountsReason: accounts ? '' : dbReason(),
         mail,
         mailReason: mail ? '' : 'BREVO_API_KEY / MAIL_FROM are not set on the server',
         vision,
-        visionReason: vision ? '' : 'ANTHROPIC_API_KEY is not set on the server',
+        visionReason: vision ? '' : 'Set GEMINI_API_KEY (free, from Google AI Studio) or ANTHROPIC_API_KEY on the server',
       });
     }
 
@@ -861,10 +862,10 @@ const server = createServer(async (req, res) => {
      * before pressing Build, the same as every other figure in this app.
      */
     if (path === '/api/extract-drawing' && req.method === 'POST') {
-      const apiKey = process.env.ANTHROPIC_API_KEY ?? '';
-      if (!apiKey) {
+      const chosen = chooseVisionProvider(process.env);
+      if (!chosen) {
         return json(res, 501, {
-          error: 'Reading a drawing needs ANTHROPIC_API_KEY on the server. Until it is set, type the job in by hand.',
+          error: 'Reading a drawing needs GEMINI_API_KEY (free, from Google AI Studio) or ANTHROPIC_API_KEY on the server. Until one is set, type the job in by hand.',
         });
       }
       try {
@@ -875,8 +876,9 @@ const server = createServer(async (req, res) => {
         const bytes = Buffer.from(body.imageBase64, 'base64');
         const result = await extractDrawing(
           { bytes, mimeType: body.mimeType },
-          apiKey,
+          chosen.key,
           process.env.VISION_MODEL || undefined,
+          chosen.provider,
         );
         return json(res, 200, result);
       } catch (err) {

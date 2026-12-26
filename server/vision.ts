@@ -45,6 +45,29 @@ const DEFAULT_MODEL = 'claude-opus-5-5';
 const FALLBACK_MODEL = 'claude-sonnet-4-5';
 
 /**
+ * Google's Gemini API — the free alternative. Google AI Studio hands out a
+ * key with no payment method and a daily free quota (Gemini 2.5 Flash:
+ * generous enough for an estimator's handful of uploads a day); Anthropic's
+ * API has no such free tier, which is the whole reason this exists. Set
+ * `GEMINI_API_KEY` on the host to use it instead of `ANTHROPIC_API_KEY` — see
+ * `chooseVisionProvider` below for which one wins when both are set.
+ */
+const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
+export type VisionProvider = 'anthropic' | 'gemini';
+
+/** Picks the free one when it is available, so a site never pays by accident. */
+export function chooseVisionProvider(env: {
+  GEMINI_API_KEY?: string;
+  ANTHROPIC_API_KEY?: string;
+}): { provider: VisionProvider; key: string } | null {
+  if (env.GEMINI_API_KEY) return { provider: 'gemini', key: env.GEMINI_API_KEY };
+  if (env.ANTHROPIC_API_KEY) return { provider: 'anthropic', key: env.ANTHROPIC_API_KEY };
+  return null;
+}
+
+/**
  * Anthropic's own request-body cap is generous; the file itself is the real
  * limit — 5MB for an image, 32MB for a PDF (Anthropic's own PDF cap, and
  * comfortably under their 100-page-per-document limit for a single-sheet
@@ -887,19 +910,7 @@ export function problemWith(req: ExtractRequest): string | null {
 
 const toBase64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 
-/**
- * Read a drawing. The second parameter is an environment variable on the
- * server and never reaches the browser — the whole reason this goes through
- * our own host rather than straight from the page.
- */
-export async function extractDrawing(
-  req: ExtractRequest,
-  secretKey: string,
-  model: string = DEFAULT_MODEL,
-): Promise<ExtractionResult> {
-  const problem = problemWith(req);
-  if (problem) throw new Error(problem);
-
+async function readAnthropic(req: ExtractRequest, secretKey: string, model: string): Promise<string> {
   const call = (m: string) =>
     fetch(ANTHROPIC_ENDPOINT, {
       method: 'POST',
@@ -958,5 +969,92 @@ export async function extractDrawing(
   if (body.stop_reason === 'max_tokens') {
     throw new Error('The reading was cut off before it finished — the sheet has more on it than one pass can carry. Try a cropped export of one room at a time.');
   }
+  return answer;
+}
+
+/**
+ * Gemini's `generateContent` — same job as `readAnthropic`, different shape.
+ * A PDF or image goes in as `inline_data` rather than Anthropic's
+ * `document`/`image` split, the key rides in the URL's `?key=` rather than a
+ * header (Google's own convention, not a choice made here), and the answer
+ * sits at `candidates[0].content.parts[*].text` instead of `content[]`.
+ */
+async function readGemini(req: ExtractRequest, secretKey: string, model: string): Promise<string> {
+  const url = `${GEMINI_ENDPOINT}/${model}:generateContent?key=${encodeURIComponent(secretKey)}`;
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { inline_data: { mime_type: req.mimeType, data: toBase64(req.bytes) } },
+              { text: PROMPT },
+            ],
+          },
+        ],
+        generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS },
+      }),
+    });
+  } catch (err) {
+    throw new Error(`Could not reach the vision service: ${(err as Error).message}`);
+  }
+
+  const text = await res.text();
+  if (!res.ok) {
+    let message = text.slice(0, 300);
+    try {
+      const parsed = JSON.parse(text) as { error?: { message?: string } };
+      if (parsed.error?.message) message = parsed.error.message;
+    } catch {
+      /* the raw text is the best answer there is */
+    }
+    throw new Error(`The vision service refused the request: ${message} (${res.status})`);
+  }
+
+  let body: {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+      finishReason?: string;
+    }>;
+  };
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw new Error('The vision service answered something that was not JSON.');
+  }
+  const candidate = body.candidates?.[0];
+  const answer = candidate?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+  if (!answer) throw new Error('The vision service gave no answer to read.');
+  if (candidate?.finishReason === 'MAX_TOKENS') {
+    throw new Error('The reading was cut off before it finished — the sheet has more on it than one pass can carry. Try a cropped export of one room at a time.');
+  }
+  return answer;
+}
+
+/**
+ * Read a drawing. The key is an environment variable on the server and never
+ * reaches the browser — the whole reason this goes through our own host
+ * rather than straight from the page. `provider` picks which vendor's API the
+ * key belongs to; `server/serve.ts` works that out with `chooseVisionProvider`
+ * so a site with only a free Gemini key never calls Anthropic at all.
+ */
+export async function extractDrawing(
+  req: ExtractRequest,
+  secretKey: string,
+  model?: string,
+  provider: VisionProvider = 'anthropic',
+): Promise<ExtractionResult> {
+  const problem = problemWith(req);
+  if (problem) throw new Error(problem);
+
+  const answer =
+    provider === 'gemini'
+      ? await readGemini(req, secretKey, model || DEFAULT_GEMINI_MODEL)
+      : await readAnthropic(req, secretKey, model || DEFAULT_MODEL);
+
   return parseExtraction(answer);
 }
