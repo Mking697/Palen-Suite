@@ -4622,6 +4622,19 @@ function wireLanding() {
       if (landing) landing.hidden = false;
     });
   }
+  /*
+   * The header's own "PS" mark, same job as clicking a site's logo
+   * anywhere else: back to the Create/Upload chooser. Nothing in the
+   * calculator is cleared — showLanding() only swaps which screen is
+   * visible, so pressing Create picks up exactly where this was left.
+   */
+  const brandBack = $('#brandBack');
+  if (brandBack) {
+    brandBack.addEventListener('click', () => {
+      landingDismissed = false;
+      showLanding();
+    });
+  }
 }
 
 /* ---------- boot ---------- */

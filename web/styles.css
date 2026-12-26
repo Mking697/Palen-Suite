@@ -50,6 +50,11 @@ body {
 .top[hidden] { display: none; }
 
 .brand { display: flex; gap: 11px; align-items: center; flex: none; }
+/* Only the header's own brand is a Back-to-start control — the gate and
+   landing cards reuse the same mark purely as a logo, with nothing to go
+   back to from there. */
+header.top .brand { cursor: pointer; }
+header.top .brand:hover .brand-mark { filter: brightness(1.12); }
 .brand-mark {
   width: 34px; height: 34px; flex: none;
   display: grid; place-items: center; border-radius: 8px;
