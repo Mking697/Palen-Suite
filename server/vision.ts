@@ -54,17 +54,16 @@ const FALLBACK_MODEL = 'claude-sonnet-4-5';
  */
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 /**
- * `gemini-flash-latest` is Google's own alias that always points at their
- * current default Flash model, rather than a dated version string. Pinning
- * `gemini-2.5-flash` broke within weeks of this being written — new keys got
- * 404 "no longer available to new users", telling callers to move to
- * `gemini-3.5-flash-lite` by name, which is exactly the kind of churn an
- * alias is for. `readGemini` still falls back to a named model on a 404, the
- * same shape as Anthropic's `FALLBACK_MODEL`, in case the alias itself ever
- * stops resolving.
+ * `gemini-3.5-flash-lite` — the smallest, fastest model on the free tier,
+ * which matters here specifically because Hostinger's own proxy has a
+ * request timeout and a slow model reading a multi-room PDF can blow past
+ * it, coming back as an HTML error page instead of ours ("not valid JSON"
+ * in the browser). `gemini-flash-latest` (always the newest default Flash
+ * model) is the fallback on a 404, in case Google retires this name too —
+ * the same shape as Anthropic's `FALLBACK_MODEL`.
  */
-const DEFAULT_GEMINI_MODEL = 'gemini-flash-latest';
-const FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_GEMINI_MODEL = 'gemini-flash-latest';
 
 export type VisionProvider = 'anthropic' | 'gemini';
 
@@ -1012,19 +1011,13 @@ async function readGemini(req: ExtractRequest, secretKey: string, model: string)
   try {
     res = await call(model);
     // the "latest" alias is the default, so a 404 here means Google moved the
-    // alias itself — fall back to the named model rather than a dead button
+    // alias itself — fall back to the named model rather than a dead button.
+    // No retry-with-delay on 503: Hostinger's own proxy has a request
+    // timeout, and a slow free-tier model plus a sleep-and-retry on top of it
+    // is exactly what blew past that timeout and returned an HTML error page
+    // instead of ours. One fast fallback attempt only.
     if (res.status === 404 && model !== FALLBACK_GEMINI_MODEL) res = await call(FALLBACK_GEMINI_MODEL);
-    // a free-tier model is shared infrastructure and gets momentarily
-    // overloaded (503 "currently experiencing high demand") far more often
-    // than a paid Anthropic key ever did — one short retry on the same
-    // model, then the named fallback, before giving up and saying so
-    if (res.status === 503) {
-      await new Promise((r) => setTimeout(r, 2000));
-      res = await call(model);
-    }
-    if (res.status === 503 && model !== FALLBACK_GEMINI_MODEL) {
-      res = await call(FALLBACK_GEMINI_MODEL);
-    }
+    if (res.status === 503 && model !== FALLBACK_GEMINI_MODEL) res = await call(FALLBACK_GEMINI_MODEL);
   } catch (err) {
     throw new Error(`Could not reach the vision service: ${(err as Error).message}`);
   }
