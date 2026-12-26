@@ -53,7 +53,18 @@ const FALLBACK_MODEL = 'claude-sonnet-4-5';
  * `chooseVisionProvider` below for which one wins when both are set.
  */
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+/**
+ * `gemini-flash-latest` is Google's own alias that always points at their
+ * current default Flash model, rather than a dated version string. Pinning
+ * `gemini-2.5-flash` broke within weeks of this being written — new keys got
+ * 404 "no longer available to new users", telling callers to move to
+ * `gemini-3.5-flash-lite` by name, which is exactly the kind of churn an
+ * alias is for. `readGemini` still falls back to a named model on a 404, the
+ * same shape as Anthropic's `FALLBACK_MODEL`, in case the alias itself ever
+ * stops resolving.
+ */
+const DEFAULT_GEMINI_MODEL = 'gemini-flash-latest';
+const FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 export type VisionProvider = 'anthropic' | 'gemini';
 
@@ -980,11 +991,8 @@ async function readAnthropic(req: ExtractRequest, secretKey: string, model: stri
  * sits at `candidates[0].content.parts[*].text` instead of `content[]`.
  */
 async function readGemini(req: ExtractRequest, secretKey: string, model: string): Promise<string> {
-  const url = `${GEMINI_ENDPOINT}/${model}:generateContent?key=${encodeURIComponent(secretKey)}`;
-
-  let res: Response;
-  try {
-    res = await fetch(url, {
+  const call = (m: string) =>
+    fetch(`${GEMINI_ENDPOINT}/${m}:generateContent?key=${encodeURIComponent(secretKey)}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -999,6 +1007,13 @@ async function readGemini(req: ExtractRequest, secretKey: string, model: string)
         generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS },
       }),
     });
+
+  let res: Response;
+  try {
+    res = await call(model);
+    // the "latest" alias is the default, so a 404 here means Google moved the
+    // alias itself — fall back to the named model rather than a dead button
+    if (res.status === 404 && model !== FALLBACK_GEMINI_MODEL) res = await call(FALLBACK_GEMINI_MODEL);
   } catch (err) {
     throw new Error(`Could not reach the vision service: ${(err as Error).message}`);
   }
