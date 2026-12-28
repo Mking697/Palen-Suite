@@ -6,6 +6,59 @@ file says what has actually happened and what is next.
 
 Last updated: 28 December 2026.
 
+## What landed on 28 December 2026 — drag handles on the drawing itself
+
+**The shop: edit a partition by dragging it on the canvas, like AutoCAD —
+height/length/thickness should update themselves, and the line should turn
+however you drag it.** Built the part of that which fits the engine's
+axis-aligned, straight-wall-only partition (see the entry above): drag
+handles for move and resize. A true bend/turn (a multi-segment L-shaped
+partition) is a separate, much bigger change — the `Partition` type is one
+straight segment (`p1`/`p2`); see "Not done" below.
+
+- `web/app.js` — `addPartitionHandles(holder, cad, coordReadout)`: every
+  partition on the (one, job-wide) Wall Panel Layout gets three SVG circle
+  handles — one at each end (purple, drag to stretch that end; the other end
+  stays fixed) and one at the centre (blue, drag to slide the whole wall).
+  Dragging is pure client-side geometry against the same dashed preview line
+  and text readout the placement click already uses (`addCadOverlay` from
+  the previous entry) — nothing is posted to the server mid-drag. On mouseup
+  the final `p1`/`p2` are written into `state.rooms[i].partitions[j]` and one
+  `renderForm()` + `refresh()` picks it up everywhere (sidebar fields, BOQ,
+  the real server-drawn lines).
+- **A drag never shortens past what was asked, and never crosses the room
+  wall** — reuses the same centre-clamping fix from the entry below rather
+  than inventing a second clamping rule: stretching an end clamps that end's
+  own coordinate to `[0, extent]` with a 100mm minimum gap from the fixed
+  end; moving the whole wall clamps the *shift*, not each end independently
+  (`clampShift`), so both ends slide together and the length can never change
+  from a move-drag.
+- **The mouseup that always follows a drag is swallowed** (`armSwallow`, a
+  one-shot capture-phase `click` listener on `window`) so letting go of a
+  handle is never also read as "place a new partition here" by the holder's
+  own placement click handler — found by testing the drag in a browser, not
+  guessed.
+- Checked end to end in `npm run dev`: dragged an end handle, the live
+  readout read `Room 1 · partition 1: 2503 mm × 100 mm` as it moved, and on
+  mouseup the sidebar's own Length box read `2503`; dragged the centre handle
+  across the room and it moved intact, same length, after mouseup matching
+  what the server redrew. `npm run check` unaffected — client-side only.
+- **Not done, and sized honestly rather than rushed:**
+  - **A bent / L-shaped / multi-segment partition.** Needs `Partition.points:
+    Pt[]` instead of `p1`/`p2`, and every consumer (`boq.ts`, `roomplan.ts`,
+    `model3d.ts`, `flashing.ts`, the drag code here) taught to walk segments
+    instead of one line — plus a shop decision on whether a bend gets its own
+    corner piece, the same open question a re-entrant room corner already
+    has. A real rewrite, not a patch; only worth doing if a job actually
+    needs a wall that turns.
+  - **Snap-to-grid / snap-to-module while dragging.** The "Center in room"
+    button already covers exact centring; a drag that snaps to the panel
+    module or to round numbers on its own was asked for but not built this
+    pass.
+  - **Undo/redo** and **a floating inline editor at the selected wall**
+    (instead of scrolling to the sidebar) were asked for in the same message
+    and are up next — see "What to do next".
+
 ## What landed on 28 December 2026 — click-to-place internal partitions
 
 **The shop, over chat:** a straight wall standing inside one room — not two

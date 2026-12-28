@@ -572,6 +572,146 @@ function addCadOverlay(holder) {
   };
 }
 
+/** The valid range a translation can move both v0 and v1 and keep both in [0, extent]. */
+function clampShift(v0, v1, delta, extent) {
+  const lo = -Math.min(v0, v1);
+  const hi = extent - Math.max(v0, v1);
+  return Math.max(lo, Math.min(hi, delta));
+}
+
+/** Minimum a partition is ever let shrink to while dragging an end — never zero. */
+const MIN_PARTITION_LEN = 100;
+
+/**
+ * Drag handles on every partition already on the Wall Panel Layout — one at
+ * each end (stretch that end, length changes) and one at the centre (slide
+ * the whole wall, length and direction unchanged). Dragging is pure client
+ * geometry against `cad`'s dashed preview line and `coordReadout`'s text, the
+ * same two the placement click already uses — nothing is sent to the server
+ * until the drag ends, when the room's own form fields and the BOQ catch up
+ * in one `renderForm()` + `refresh()`.
+ */
+function addPartitionHandles(holder, cad, coordReadout) {
+  const svg = holder.querySelector('svg');
+  if (!svg) return;
+  const vb = svg.viewBox.baseVal;
+  const hr = Math.max(8, vb.width * 0.0035);
+
+  const makeHandle = (fill, cursor, radius) => {
+    const c = document.createElementNS(SVG_NS, 'circle');
+    c.setAttribute('r', String(radius));
+    c.setAttribute('fill', fill);
+    c.setAttribute('stroke', '#fff');
+    c.setAttribute('stroke-width', String(radius * 0.3));
+    c.style.cursor = cursor;
+    svg.appendChild(c);
+    return c;
+  };
+
+  // swallows the one `click` a mouseup always fires right after a drag, so
+  // letting go of a handle can never also be read as "place a new partition
+  // here" by the holder's own click handler
+  let swallow = null;
+  const armSwallow = () => {
+    swallow = (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      window.removeEventListener('click', swallow, true);
+      swallow = null;
+    };
+    window.addEventListener('click', swallow, true);
+  };
+
+  state.rooms.forEach((room) => {
+    const box = geom(room).box;
+    (room.partitions ?? []).forEach((p, partIndex) => {
+      if (Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]) < 1 || p.thickness <= 0) return;
+
+      const h1 = makeHandle('#6a3fa0', 'pointer', hr);
+      const h2 = makeHandle('#6a3fa0', 'pointer', hr);
+      const hMid = makeHandle('#2f6fd1', 'move', hr * 1.25);
+
+      const place = () => {
+        const j1 = [p.p1[0] + room.x, p.p1[1] + room.y];
+        const j2 = [p.p2[0] + room.x, p.p2[1] + room.y];
+        h1.setAttribute('cx', j1[0]);
+        h1.setAttribute('cy', j1[1]);
+        h2.setAttribute('cx', j2[0]);
+        h2.setAttribute('cy', j2[1]);
+        hMid.setAttribute('cx', (j1[0] + j2[0]) / 2);
+        hMid.setAttribute('cy', (j1[1] + j2[1]) / 2);
+      };
+      place();
+
+      const startDrag = (kind) => (down) => {
+        down.preventDefault();
+        down.stopPropagation();
+        const anchor = svgPointAt(holder, down);
+        if (!anchor) return;
+        const startP1 = [...p.p1];
+        const startP2 = [...p.p2];
+        const vertical = Math.abs(startP2[1] - startP1[1]) >= Math.abs(startP2[0] - startP1[0]);
+        const axis = vertical ? 1 : 0;
+
+        const onMove = (mv) => {
+          const pt = svgPointAt(holder, mv);
+          if (!pt) return;
+          const local = [pt[0] - room.x, pt[1] - room.y];
+
+          if (kind === 'move') {
+            const dx = clampShift(startP1[0], startP2[0], local[0] - (anchor[0] - room.x), box.w);
+            const dy = clampShift(startP1[1], startP2[1], local[1] - (anchor[1] - room.y), box.l);
+            p.p1 = [startP1[0] + dx, startP1[1] + dy];
+            p.p2 = [startP2[0] + dx, startP2[1] + dy];
+          } else {
+            // stretching one end: only its along-axis coordinate moves, held
+            // to the opposite end's own perpendicular so the wall stays a
+            // straight axis-aligned line, and to a minimum length so it can
+            // never be dragged through or past the fixed end
+            const fixed = kind === 'p1' ? startP2 : startP1;
+            const extent = axis === 1 ? box.l : box.w;
+            let along = Math.max(0, Math.min(extent, local[axis]));
+            if (fixed[axis] >= along) along = Math.min(along, fixed[axis] - MIN_PARTITION_LEN);
+            else along = Math.max(along, fixed[axis] + MIN_PARTITION_LEN);
+            const moved = [...fixed];
+            moved[axis] = along;
+            if (kind === 'p1') p.p1 = moved;
+            else p.p2 = moved;
+          }
+
+          place();
+          const j1 = [p.p1[0] + room.x, p.p1[1] + room.y];
+          const j2 = [p.p2[0] + room.x, p.p2[1] + room.y];
+          cad?.showPreview(j1, j2, [(j1[0] + j2[0]) / 2, (j1[1] + j2[1]) / 2]);
+          const len = Math.round(Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]));
+          if (coordReadout) {
+            coordReadout.textContent =
+              `${room.name} \u00b7 partition ${partIndex + 1}: ${len} mm \u00d7 ${p.thickness} mm`;
+          }
+        };
+
+        const onUp = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          cad?.hidePreview();
+          // the drag is over; the sidebar's own Length/Thickness/Direction
+          // fields and the BOQ both pick up the new p1/p2 from here
+          renderForm();
+          refresh();
+        };
+
+        armSwallow();
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      };
+
+      h1.addEventListener('mousedown', startDrag('p1'));
+      h2.addEventListener('mousedown', startDrag('p2'));
+      hMid.addEventListener('mousedown', startDrag('move'));
+    });
+  });
+}
+
 /**
  * The partitions placed on this room — a freestanding wall per entry, typed
  * length and thickness, positioned by a click on the drawing. Nothing here
@@ -2663,14 +2803,13 @@ async function render() {
     const open = openView(data);
     const holder = el('div', { class: 'draw-svg' });
     let coordReadout = null;
-    // the room waiting for a click. Wall Panel Layout is one job-wide view
-    // (every room's plan on one sheet — see core/draw/jobplan.ts), so the
-    // click is accepted there and matched to the waiting room by whose
-    // bounding box it lands inside, not by a per-room title that does not
-    // exist.
+    // Wall Panel Layout is one job-wide view (every room's plan on one sheet
+    // — see core/draw/jobplan.ts), titled off the job number, never a room.
+    const layoutTitle = data.layout?.drawable ? data.layout.title : null;
+    // the room waiting for a click, matched against that one shared view.
     const placingRoom =
       state.placingPartition != null ? state.rooms[state.placingPartition] : null;
-    const placingTitle = placingRoom && data.layout?.drawable ? data.layout.title : null;
+    const placingTitle = placingRoom ? layoutTitle : null;
     if (!view3d.on) {
       // server-built markup, and none of it came from the form
       holder.innerHTML = open ? open.svg : data.sheet.svg;
@@ -2684,6 +2823,7 @@ async function render() {
       // off-screen at the very bottom of the scrolled content.
       coordReadout = el('span', { class: 'coord-readout', text: 'Move the pointer over the drawing for its X/Y' });
       const cad = addCadOverlay(holder);
+      if (open && open.title === layoutTitle) addPartitionHandles(holder, cad, coordReadout);
       holder.addEventListener('mousemove', (e) => {
         const pt = svgPointAt(holder, e);
         if (!pt) return;

@@ -262,6 +262,18 @@ wall share karein (upar wala **+ Room on this side**), wo ek alag cheez hai.
 3. Click ke baad **Length**, **Thickness** aur **Direction** daal kar **Add
    partition** dabaiye — nahi chahiye to **Cancel**.
 
+**Ek baar ban jaane ke baad, seedhe canvas par hi khinch kar badal sakte
+hain** — koi field type kiye bina:
+
+| Handle (drawing par) | Khinchne se kya hota hai |
+|---|---|
+| **Purple dot, dono end par** | Us end ko khinchiye — wall us taraf se lambi/chhoti hoti hai (doosra end fix rehta hai). Length turant upar text me dikhta hai |
+| **Blue dot, beech me** | Poori wall ko kahin bhi sarkaiye — length/thickness/direction wahi rehte hain |
+
+Khinchte waqt upar title ke paas ek live readout dikhta hai (`Room 1 ·
+partition 1: 2503 mm x 100 mm`) — chhodte hi (mouse up) sidebar ke
+Length/Thickness box aur BOQ dono apne aap sahi ho jaate hain.
+
 | Control | Kya karta hai |
 |---|---|
 | **+ Partition** | Placement mode on/off karta hai |
