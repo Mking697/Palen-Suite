@@ -2534,6 +2534,7 @@ async function render() {
 
     const open = openView(data);
     const holder = el('div', { class: 'draw-svg' });
+    let coordReadout = null;
     // the room waiting for a click. Wall Panel Layout is one job-wide view
     // (every room's plan on one sheet — see core/draw/jobplan.ts), so the
     // click is accepted there and matched to the waiting room by whose
@@ -2545,6 +2546,40 @@ async function render() {
     if (!view3d.on) {
       // server-built markup, and none of it came from the form
       holder.innerHTML = open ? open.svg : data.sheet.svg;
+
+      // AutoCAD-style cursor readout — where the pointer sits, in the
+      // drawing's own millimetres, read back through the SVG's own viewBox
+      // the same way a click already is (see cellAt/svgPointAt). Placing a
+      // partition also shows the room-local point and which way it would run.
+      // Lives in the (non-scrolling) head row, not the drawing's own scroll
+      // box, so it stays visible on a sheet metres wide rather than sitting
+      // off-screen at the very bottom of the scrolled content.
+      coordReadout = el('span', { class: 'coord-readout', text: 'Move the pointer over the drawing for its X/Y' });
+      holder.addEventListener('mousemove', (e) => {
+        const pt = svgPointAt(holder, e);
+        if (!pt) return;
+        let text = `X ${Math.round(pt[0])}  Y ${Math.round(pt[1])} mm`;
+        if (placingRoom && open && open.title === placingTitle) {
+          const g = geom(placingRoom);
+          const local = [pt[0] - placingRoom.x, pt[1] - placingRoom.y];
+          const margin = 50;
+          const inside =
+            local[0] >= -margin &&
+            local[1] >= -margin &&
+            local[0] <= g.box.w + margin &&
+            local[1] <= g.box.l + margin;
+          if (inside) {
+            const dir = nearestWallDir(g.points, local);
+            const orient = Math.abs(dir[0]) >= Math.abs(dir[1]) ? 'Horizontal' : 'Vertical';
+            text += `  \u00b7  ${placingRoom.name}: ${Math.round(local[0])}, ${Math.round(local[1])} \u2014 ${orient}`;
+          }
+        }
+        coordReadout.textContent = text;
+      });
+      holder.addEventListener('mouseleave', () => {
+        coordReadout.textContent = '';
+      });
+
       if (!open) {
         holder.classList.add('is-clickable');
         holder.addEventListener('click', (e) => {
@@ -2610,7 +2645,11 @@ async function render() {
     parts.push(
       el('section', { class: 'block draw sheet' }, [
         el('div', { class: 'draw-head' }, [
-          el('div', {}, [el('h3', { text: head.title }), el('p', { text: head.sub })]),
+          el('div', {}, [
+            el('h3', { text: head.title }),
+            el('p', { text: head.sub }),
+            view3d.on ? null : coordReadout,
+          ]),
           el('div', { class: 'draw-tools' }, [
             !view3d.on && open ? back : null,
             seg,

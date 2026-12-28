@@ -630,6 +630,12 @@ embed.uploaded-view { width: 100%; height: 40vh; min-height: 300px; }
 .draw-svg { padding: 16px; overflow-x: auto; text-align: center; }
 .draw-svg svg { max-width: 100%; height: auto; }
 
+/* AutoCAD-style cursor readout, beside the view's own title — X/Y in the
+   drawing's own millimetres, filled in on mousemove over it */
+.coord-readout {
+  display: block; margin-top: 4px; font: 11px var(--mono); color: var(--accent);
+}
+
 .btn {
   font: inherit; font-size: 12.5px; cursor: pointer; flex: none;
   border: 1px solid var(--line-2); background: var(--card); color: var(--ink-2);
