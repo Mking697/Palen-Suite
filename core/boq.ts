@@ -276,6 +276,61 @@ export function buildRoomBlock(
     });
   }
 
+  // ---- internal partitions ------------------------------------------------
+  /*
+   * A freestanding wall the estimator placed inside the room by clicking the
+   * plan — see `Partition` in types.ts. It is not part of the outline, so it
+   * opens no corner panel and does not split the floor or ceiling; it is
+   * counted exactly like an ordinary wall panel pair (outer + inner, blank
+   * +40, inner set back by the L cut the same as any other wall), grouped by
+   * length and thickness so several identical ones print as one row with a
+   * quantity.
+   */
+  if (room.partitions?.length) {
+    const map = new Map<
+      string,
+      { len: Mm; th: Mm; qty: number; skin: Partial<SkinPair> | undefined }
+    >();
+    for (const p of room.partitions) {
+      const len = Math.round(Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]));
+      if (len < 1 || p.thickness <= 0) continue; // still being placed/typed
+      const key = `${len}|${p.thickness}`;
+      const hit = map.get(key);
+      if (hit) hit.qty++;
+      else map.set(key, { len, th: p.thickness, qty: 1, skin: p.skin });
+    }
+    for (const { len, th, qty, skin: pSkin } of [...map.values()].sort((a, b) => b.len - a.len)) {
+      const skin = skinOf(pSkin, room);
+      const a = area(len, H, qty);
+      const pInnerH = lCut ? H - room.ceilTh : H;
+      rows.push({
+        desc: lbl.partitionOuter,
+        panelW: len,
+        panelL: H,
+        blankW: blank(len),
+        blankL: H,
+        panelQty: qty,
+        ppgiQty: qty,
+        thk: th,
+        areaSqmt: a,
+        chemWeight: weight(a, th, density),
+        skin: skinLabel(skin.outer),
+      });
+      rows.push({
+        desc: lbl.partitionInner,
+        panelW: len,
+        panelL: pInnerH,
+        blankW: blank(len),
+        blankL: pInnerH,
+        ppgiQty: qty,
+        thk: th,
+        areaSqmt: 0,
+        chemWeight: 0,
+        skin: skinLabel(skin.inner),
+      });
+    }
+  }
+
   // ---- door top ----------------------------------------------------------
   /*
    * The piece over the door, which the shop makes as its own panel once the

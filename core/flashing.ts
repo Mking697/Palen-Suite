@@ -122,6 +122,17 @@ export function junctions(room: RoomSpec): { butts: number; opens: number } {
   return { butts, opens };
 }
 
+/**
+ * Partitions in `RoomSpec.partitions` that have actually been given a real
+ * length and thickness — the same filter `boq.ts` applies, so a row still
+ * being typed neither prices nor flashes.
+ */
+function validPartitions(room: RoomSpec) {
+  return (room.partitions ?? []).filter(
+    (p) => Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]) >= 1 && p.thickness > 0,
+  );
+}
+
 export function roomFlashing(room: RoomSpec): RoomFlashing {
   const skin: SkinSpec = room.flashingSkin ?? DEFAULT_SKIN;
   const perimeter = 2 * (room.ext.w + room.ext.l);
@@ -132,6 +143,15 @@ export function roomFlashing(room: RoomSpec): RoomFlashing {
   const shaped = (room.outline?.points.length ?? 4) > 4;
   const vertical = opens * room.ext.h;
   const width = room.wallTh + 2;
+  /*
+   * A freestanding internal partition (28 December 2026, not off a sheet —
+   * see the module comment) has two free ends standing in open air, with
+   * both faces exposed the way a butt joint's two faces are, so each end is
+   * closed the same way a butt joint is: one room height of inner and one of
+   * outer, regardless of whether the room itself is shaped.
+   */
+  const partitionEnds = validPartitions(room).length * 2;
+  const partitionVertical = partitionEnds * room.ext.h;
 
   const m = (mm: Mm) => mm / 1000;
   const perimeterNote = `2 x (${room.ext.w} + ${room.ext.l}) mm`;
@@ -140,6 +160,9 @@ export function roomFlashing(room: RoomSpec): RoomFlashing {
     : '';
   const openNote = opens
     ? ` + ${opens} open end${opens > 1 ? 's' : ''} x ${room.ext.h} mm`
+    : '';
+  const partitionNote = partitionEnds
+    ? ` + ${partitionEnds} partition end${partitionEnds > 1 ? 's' : ''} x ${room.ext.h} mm`
     : '';
 
   const row = (
@@ -164,14 +187,14 @@ export function roomFlashing(room: RoomSpec): RoomFlashing {
     row(
       'inner',
       FLASHING_PROFILES.inner,
-      perimeter + extra + vertical,
-      perimeterNote + buttNote + openNote,
+      perimeter + extra + vertical + partitionVertical,
+      perimeterNote + buttNote + openNote + partitionNote,
     ),
     row(
       'outer',
       FLASHING_PROFILES.outer,
-      perimeter + extra + (shaped ? vertical : 0),
-      perimeterNote + buttNote + (shaped ? openNote : ''),
+      perimeter + extra + (shaped ? vertical : 0) + partitionVertical,
+      perimeterNote + buttNote + (shaped ? openNote : '') + partitionNote,
     ),
     // the only profile that carries the panel thickness in its own section
     row('u', uFlashingProfile(room.wallTh), perimeter, perimeterNote),

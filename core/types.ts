@@ -166,6 +166,28 @@ export interface DoorSpec {
   liftAboveGround?: Mm;
 }
 
+/**
+ * A freestanding wall placed inside the room by hand — not part of the
+ * outline, so it opens no corner panel at either end and does not split the
+ * floor or ceiling. The estimator places it by clicking a point on the Wall
+ * Panel Layout and typing its length and thickness; the point becomes the
+ * wall's centre and its direction follows whichever outline edge the click
+ * landed closest to.
+ *
+ * This is deliberately not the same thing as `EdgeOverride.shared` (two
+ * rooms sharing a wall, which turns corners at an L/U join) — the shop,
+ * 28 December 2026: a partition here is one straight wall inside one room.
+ */
+export interface Partition {
+  id?: string;
+  /** the two ends, in the room's own local coordinates — same axes as `outline.points` */
+  p1: Pt;
+  p2: Pt;
+  thickness: Mm;
+  /** skins on its two faces; each falls back to the room's own */
+  skin?: Partial<SkinPair>;
+}
+
 export interface WallSpec {
   id: string;
   /** external run of this wall, corner legs included */
@@ -225,6 +247,8 @@ export interface RoomLabels {
   roof: string;
   doorTopOuter: string;
   doorTopInner: string;
+  partitionOuter: string;
+  partitionInner: string;
 }
 
 /** One layer of a panelised floor panel. */
@@ -340,6 +364,11 @@ export interface RoomSpec {
    */
   showElevations?: boolean;
   walls: WallSpec[];
+  /**
+   * Freestanding walls placed inside the room by hand — see `Partition`.
+   * Never affects the outline, the floor or the ceiling.
+   */
+  partitions?: Partition[];
   /**
    * The room's plan geometry. `walls` is compiled from this by
    * `compileWalls` in core/plan.ts, and the drawings read the same outline, so

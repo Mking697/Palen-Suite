@@ -204,6 +204,12 @@ const newRoom = (n = 1) => ({
   /** flashing typed in on top of the three the engine works out */
   extraFlashingOn: false,
   extraFlashing: [],
+  /**
+   * Freestanding walls placed by hand, inside this room's own outline — see
+   * `Partition` in core/types.ts. Each is `{ p1, p2, thickness }` in the
+   * room's own local coordinates, the same axes `geom(r).points` uses.
+   */
+  partitions: [],
   edges: WALL_IDS.map(newEdge),
   /**
    * A corner panel at each of the four outside corners. Vertex v sits between
@@ -416,6 +422,200 @@ function geom(r) {
   };
 }
 
+/* ---------- partitions ---------- */
+
+/** Unit direction of whichever outline edge `pt` lands closest to. */
+function nearestWallDir(points, pt) {
+  let best = null;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    const ux = b[0] - a[0];
+    const uy = b[1] - a[1];
+    const len = Math.hypot(ux, uy) || 1;
+    const dx = ux / len;
+    const dy = uy / len;
+    const px = pt[0] - a[0];
+    const py = pt[1] - a[1];
+    const along = Math.max(0, Math.min(len, px * dx + py * dy));
+    const fx = a[0] + dx * along;
+    const fy = a[1] + dy * along;
+    const dist = Math.hypot(pt[0] - fx, pt[1] - fy);
+    if (!best || dist < best.dist) best = { dir: [dx, dy], dist };
+  }
+  return best ? best.dir : [1, 0];
+}
+
+/**
+ * The two ends of a partition centred on `pt`, running `len` along `dir`,
+ * clamped to the room's own bounding box so a long typed length cannot reach
+ * past the outline it is drawn inside.
+ */
+function partitionEnds(pt, dir, len, box) {
+  const half = len / 2;
+  const clamp = (p) => [
+    Math.max(0, Math.min(box.w, p[0])),
+    Math.max(0, Math.min(box.l, p[1])),
+  ];
+  return [
+    clamp([pt[0] - dir[0] * half, pt[1] - dir[1] * half]),
+    clamp([pt[0] + dir[0] * half, pt[1] + dir[1] * half]),
+  ];
+}
+
+/** Where a click on an opened drawing's own SVG landed, in its own mm space. */
+function svgPointAt(holder, ev) {
+  const svg = holder.querySelector('svg');
+  if (!svg) return null;
+  const box = svg.getBoundingClientRect();
+  if (!box.width || !box.height) return null;
+  const vb = svg.viewBox.baseVal;
+  return [
+    vb.x + ((ev.clientX - box.left) / box.width) * vb.width,
+    vb.y + ((ev.clientY - box.top) / box.height) * vb.height,
+  ];
+}
+
+/**
+ * The partitions placed on this room — a freestanding wall per entry, typed
+ * length and thickness, positioned by a click on the drawing. Nothing here
+ * is derived off the outline the way a real wall is; each prints on the BOQ
+ * marked apart (`Partition Wall`), exactly like extra flashing is marked
+ * apart from the flashing the engine works out.
+ */
+const midOf = (p) => [(p.p1[0] + p.p2[0]) / 2, (p.p1[1] + p.p2[1]) / 2];
+const dirOf = (p) => {
+  const dx = p.p2[0] - p.p1[0];
+  const dy = p.p2[1] - p.p1[1];
+  const len = Math.hypot(dx, dy) || 1;
+  return [dx / len, dy / len];
+};
+
+function partitionsList(r) {
+  const box = geom(r).box;
+  const rows = r.partitions.map((p, i) => {
+    const len = Math.round(Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]));
+    const del = el('button', {
+      class: 'chain-del',
+      type: 'button',
+      text: '×',
+      title: 'remove this partition',
+    });
+    del.addEventListener('click', () => {
+      r.partitions.splice(i, 1);
+      renderForm();
+      refresh();
+    });
+
+    return el('div', { class: 'extra-flash' }, [
+      el('div', { class: 'extra-flash-head' }, [el('b', { text: `Partition ${i + 1}` }), del]),
+      el('div', { class: 'row2' }, [
+        field(
+          'Length',
+          len,
+          (v) => {
+            const n = Number(v) || 0;
+            const [np1, np2] = partitionEnds(midOf(p), dirOf(p), n, box);
+            p.p1 = np1;
+            p.p2 = np2;
+            refresh();
+          },
+          { unit: 'mm' },
+        ),
+        field(
+          'Thickness',
+          p.thickness,
+          (v) => {
+            p.thickness = v;
+            refresh();
+          },
+          { unit: 'mm' },
+        ),
+      ]),
+    ]);
+  });
+
+  const placing = state.placingPartition === state.active;
+  const add = el('button', {
+    class: 'add-room',
+    type: 'button',
+    text: placing ? 'Click the drawing below — or Cancel' : '+ Partition',
+  });
+  add.addEventListener('click', () => {
+    if (placing) {
+      state.placingPartition = null;
+      state.partitionMiss = null;
+    } else {
+      state.placingPartition = state.active;
+      state.partitionDraft = null;
+      state.partitionMiss = null;
+      // Wall Panel Layout is one job-wide view — core/draw/jobplan.ts —
+      // titled off the job number, not the room, even for a single room job
+      state.openView = `${state.jobNo || 'JOB'} — Wall Panel Layout`;
+    }
+    renderForm();
+    refresh();
+  });
+
+  // the one just clicked, not yet added — Length and Thickness only call
+  // `refresh()` (not `renderForm()`), exactly like every other typed box, so
+  // the caret is never lost mid-keystroke
+  const draft = state.partitionDraft?.roomIndex === state.active ? state.partitionDraft : null;
+  let draftBlock = null;
+  if (draft) {
+    const ok = el('button', { class: 'btn', type: 'button', text: 'Add partition' });
+    ok.addEventListener('click', () => {
+      const len = Number(draft.length) || 0;
+      const th = Number(draft.thickness) || 0;
+      if (len > 0 && th > 0) {
+        const [p1, p2] = partitionEnds(midOf(draft), dirOf(draft), len, box);
+        r.partitions.push({ p1, p2, thickness: th });
+      }
+      state.partitionDraft = null;
+      renderForm();
+      refresh();
+    });
+    const cancel = el('button', { class: 'btn ghost', type: 'button', text: 'Cancel' });
+    cancel.addEventListener('click', () => {
+      state.partitionDraft = null;
+      renderForm();
+      refresh();
+    });
+    draftBlock = el('div', { class: 'extra-flash' }, [
+      el('div', { class: 'extra-flash-head' }, [
+        el('b', { text: 'New partition \u2014 from your click' }),
+      ]),
+      el('div', { class: 'row2' }, [
+        field('Length', draft.length, (v) => { draft.length = v; refresh(); }, { unit: 'mm' }),
+        field('Thickness', draft.thickness, (v) => { draft.thickness = v; refresh(); }, {
+          unit: 'mm',
+        }),
+      ]),
+      el('div', { class: 'row2' }, [ok, cancel]),
+    ]);
+  }
+
+  return el('div', { class: 'build-up' }, [
+    el('p', {
+      class: 'hint',
+      text:
+        'A straight wall standing inside this room, not part of its outline — click ' +
+        '"+ Partition", then click a point in the Wall Panel Layout below. That point ' +
+        'becomes the wall\u2019s centre, running parallel to whichever wall the click lands ' +
+        'nearest, and you type its length and thickness.',
+    }),
+    placing && state.partitionMiss
+      ? el('p', {
+          class: 'hint is-bad',
+          text: `That click landed outside ${state.partitionMiss} — click inside this room's own outline.`,
+        })
+      : null,
+    ...rows,
+    draftBlock,
+    add,
+  ]);
+}
+
 /**
  * Keep the wall, corner and through lists the same length as the outline when
  * the shape changes. A wall's door and sheets follow its id, so the top wall
@@ -580,6 +780,17 @@ const state = {
   uploadedDrawing: null,
   /** the title of the one view opened off the sheet, or null for the sheet */
   openView: null,
+  /**
+   * Partition placement. `placingPartition` is the room index waiting for a
+   * click on its own Wall Panel Layout; `partitionDraft` is the one just
+   * clicked, not yet added — `{ roomIndex, p1, p2, length, thickness }`, kept
+   * as typed strings for `length`/`thickness` the same way every other
+   * dimension box works. Neither is sent to the server until "Add partition".
+   */
+  placingPartition: null,
+  partitionDraft: null,
+  /** the room name a placement click just missed, shown once until retried */
+  partitionMiss: null,
 };
 
 /**
@@ -762,6 +973,14 @@ function roomSpec(r) {
     walls: [],
     ...(r.labels ? { labels: r.labels } : {}),
     ...(r.boqGroup ? { boqGroup: r.boqGroup } : {}),
+    // a partition still being typed (no length yet) is not sent
+    ...(r.partitions?.some((p) => +p.thickness > 0 && (p.p1[0] !== p.p2[0] || p.p1[1] !== p.p2[1]))
+      ? {
+          partitions: r.partitions
+            .filter((p) => +p.thickness > 0 && (p.p1[0] !== p.p2[0] || p.p1[1] !== p.p2[1]))
+            .map((p) => ({ p1: p.p1, p2: p.p2, thickness: +p.thickness })),
+        }
+      : {}),
   };
 }
 
@@ -1496,6 +1715,11 @@ function renderForm() {
       }),
       r.extraFlashingOn ? extraFlashingList(r) : null,
     ]),
+  );
+
+  /* partitions */
+  parts.push(
+    el('div', { class: 'group' }, [el('h3', { text: 'Partitions' }), partitionsList(r)]),
   );
 
   /* walls */
@@ -2274,6 +2498,14 @@ async function render() {
 
     const open = openView(data);
     const holder = el('div', { class: 'draw-svg' });
+    // the room waiting for a click. Wall Panel Layout is one job-wide view
+    // (every room's plan on one sheet — see core/draw/jobplan.ts), so the
+    // click is accepted there and matched to the waiting room by whose
+    // bounding box it lands inside, not by a per-room title that does not
+    // exist.
+    const placingRoom =
+      state.placingPartition != null ? state.rooms[state.placingPartition] : null;
+    const placingTitle = placingRoom && data.layout?.drawable ? data.layout.title : null;
     if (!view3d.on) {
       // server-built markup, and none of it came from the form
       holder.innerHTML = open ? open.svg : data.sheet.svg;
@@ -2284,6 +2516,45 @@ async function render() {
           if (!hit) return;
           state.openView = hit.title;
           render();
+        });
+      } else if (open.title === placingTitle) {
+        holder.classList.add('is-clickable');
+        holder.addEventListener('click', (e) => {
+          const svgPt = svgPointAt(holder, e);
+          if (!svgPt) return;
+          const roomIndex = state.placingPartition;
+          const room = state.rooms[roomIndex];
+          const g = geom(room);
+          // the drawing is job coordinates (room.at added on); the outline
+          // and the partition both live in the room's own local axes
+          const local = [svgPt[0] - room.x, svgPt[1] - room.y];
+          const margin = 50; // mm of slack so a click right on the wall still counts
+          if (
+            local[0] < -margin ||
+            local[1] < -margin ||
+            local[0] > g.box.w + margin ||
+            local[1] > g.box.l + margin
+          ) {
+            // landed on a different room on the same sheet — stay in placing
+            // mode and say so, rather than a click silently doing nothing
+            state.partitionMiss = room.name;
+            renderForm();
+            return;
+          }
+          state.partitionMiss = null;
+          const dir = nearestWallDir(g.points, local);
+          const defLen = Math.max(200, Math.min(2000, g.box.w, g.box.l));
+          const [p1, p2] = partitionEnds(local, dir, defLen, g.box);
+          state.placingPartition = null;
+          state.partitionDraft = {
+            roomIndex,
+            p1,
+            p2,
+            length: String(Math.round(defLen)),
+            thickness: String(room.wallTh),
+          };
+          renderForm();
+          refresh();
         });
       }
     }
@@ -2623,6 +2894,7 @@ const FACE_COLOURS = {
   door: { fill: [248, 215, 227], line: '#c2185b' },
   ceiling: { fill: [223, 240, 230], line: '#1f7a4d' },
   floor: { fill: [232, 236, 241], line: '#7c8794' },
+  partition: { fill: [233, 224, 246], line: '#6a3fa0' },
 };
 
 /**
@@ -3004,6 +3276,11 @@ function loadExample(job) {
     };
     r.extraFlashing = (room.extraFlashing ?? []).map((x) => ({ ...x }));
     r.extraFlashingOn = r.extraFlashing.length > 0;
+    r.partitions = (room.partitions ?? []).map((p) => ({
+      p1: [...p.p1],
+      p2: [...p.p2],
+      thickness: p.thickness,
+    }));
     if (room.labels) r.labels = room.labels;
 
     if (room.boqGroup) r.boqGroup = room.boqGroup;

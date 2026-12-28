@@ -30,7 +30,7 @@ import {
 /** x and y are the plan, exactly as the drawings use them; z is up. */
 export type Pt3 = [Mm, Mm, Mm];
 
-export type FaceKind = 'wall' | 'corner' | 'door' | 'ceiling' | 'floor';
+export type FaceKind = 'wall' | 'corner' | 'door' | 'ceiling' | 'floor' | 'partition';
 
 export interface Face3 {
   /** in order round the face; 4 points for a panel, more for a room outline */
@@ -233,6 +233,26 @@ function roomFaces(room: RoomSpec): Face3[] {
   // model is the same panels as the sheet, so it holds none the sheet has not
   if (room.ceiling.fitted !== false) out.push(...ceilingFaces(room, pts, L, edges));
   if (room.floor.fitted !== false) out.push(...floorFaces(room, pts, L, edges));
+
+  // internal partitions — freestanding, stood up as one centreline quad (the
+  // flat plan draws the thickness as two parallel lines; the 3D model keeps
+  // it to one face, the same simplification every wall face here already
+  // makes — a panel's two skins are not modelled separately)
+  for (const part of room.partitions ?? []) {
+    const len = length([part.p2[0] - part.p1[0], part.p2[1] - part.p1[1]]);
+    if (len < 1 || part.thickness <= 0) continue;
+    const p1: Pt = [part.p1[0] + origin[0], part.p1[1] + origin[1]];
+    const p2: Pt = [part.p2[0] + origin[0], part.p2[1] + origin[1]];
+    out.push({
+      pts: upright(p1, p2, 0, h),
+      kind: 'partition',
+      room: room.name,
+      label: `${room.name} · partition`,
+      detail: [`${mm(len)} x ${mm(h)} mm`, `thickness ${mm(part.thickness)} mm`],
+      std: true,
+    });
+  }
+
   return out;
 }
 

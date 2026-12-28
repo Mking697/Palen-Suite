@@ -4,7 +4,90 @@ Read this first if you are picking the project up — on this machine or another
 `README.md` says what the engine does, `DESIGN.md` says where it is going, this
 file says what has actually happened and what is next.
 
-Last updated: 6 October 2026.
+Last updated: 28 December 2026.
+
+## What landed on 28 December 2026 — click-to-place internal partitions
+
+**The shop, over chat:** a straight wall standing inside one room — not two
+rooms sharing a wall (that already exists and turns corners at an L/U join;
+see `EdgeOverride.shared`). The estimator clicks a point on the Wall Panel
+Layout and types the wall's length and thickness.
+
+- `Partition` (`core/types.ts`) — `{ p1, p2, thickness }`, two ends in the
+  room's own local coordinates, the same axes `outline.points` uses.
+  `RoomSpec.partitions?: Partition[]`. Never touches the outline, so it opens
+  no corner panel at either end and does not split the floor or ceiling.
+- `core/boq.ts` counts each one exactly like an ordinary wall panel pair
+  (`Partition Wall (Outer)` / `(Inner)`, blank +40, inner set back by the L
+  cut the same as any other wall), grouped by length + thickness so several
+  identical ones print as one row with a quantity. New labels in
+  `RoomLabels`/`DEFAULT_LABELS`.
+- `core/draw/roomplan.ts` draws each as a thickness-wide pair of parallel
+  lines through its two ends, with its own `LENGTH x THICKNESS PARTITION`
+  note — no corner/butt machinery applies, because it never reaches the
+  outline.
+- `web/app.js`: a **Partitions** group (between Flashing and Walls) with
+  **+ Partition**, which opens the job's one shared **Wall Panel Layout**
+  view (`core/draw/jobplan.ts` — every room's plan on one sheet, titled off
+  the job number, not the room) and arms a click handler on it. The click is
+  converted from the SVG's own viewBox back into the target room's local
+  coordinates (subtracting `room.at`), checked against that room's own
+  bounding box so a click meant for one room cannot land on another drawn on
+  the same sheet, and matched to whichever outline edge it falls nearest for
+  direction. The click becomes the wall's centre; Length and Thickness are
+  then typed into a draft card in the Partitions group (same caret-safe
+  `refresh()`-only pattern as every other typed box) before **Add partition**
+  commits it. Multiple partitions per room; each editable (editing Length
+  keeps the centre fixed and recomputes both ends) and removable.
+- **First version found a real bug while building it**: the Wall Panel
+  Layout is not a per-room view (`core/draw/roomplan.ts`'s own title is
+  wrong to match against — `roomDrawings` deliberately leaves the plan out,
+  see its own comment) but one job-wide view from `jobPlan`, titled
+  `${jobNo} — Wall Panel Layout`. The first attempt opened a title that does
+  not exist, so the single-view click handler never attached — the drawing
+  stayed on "all views" and nothing happened on click. Found and fixed by
+  running it in a real browser rather than trusting the unit tests, which
+  cannot see a wrong title string matched against the wrong data.
+- Checked end to end in a live `npm run dev` browser: clicked + Partition,
+  clicked a point inside the Wall Panel Layout, got a draft card, typed
+  2000 x 100, Add partition drew the line on the plan and printed
+  `Partition Wall (Outer) 2000 x 2590` / `(Inner)` on the BOQ with the right
+  blank, area and weight.
+- `npm run check` still prints `ALL ROWS MATCH across 3 jobs` with the same 9
+  deviations — none of the three verified jobs has a partition, so nothing
+  here could move a BOQ figure. `GUIDE.md` has a new Partitions section, and
+  `core/verify/partition.test.ts` (9 tests) holds the BOQ rows, the L cut
+  set-back, tallying identical partitions, skipping one still being typed,
+  that nothing else on the sheet moves, the plan drawing, the 3D face and the
+  flashing rows.
+- **Same day, second pass — the three things left open were asked for and
+  built:**
+  - **3D model.** `model3d.ts` stands each partition up as one upright quad,
+    full room height, new `FaceKind: 'partition'`; the viewer got a colour
+    for it (`FACE_COLOURS.partition`). A zero-thickness quad seen straight
+    from "Top" projects edge-on to a sliver, same as every wall face in this
+    model (none carry real thickness) — not a partition-specific gap.
+  - **Flashing.** A partition's two ends stand in open air with both faces
+    exposed, so each end is closed the way a butt joint's two faces already
+    are — one room height of inner and one of outer, regardless of whether
+    the room itself is shaped. Not off a sheet (the whole flashing module
+    carries that disclaimer already); said in `core/flashing.ts`'s own
+    comment.
+  - **Multi-room click targeting.** A click on the shared Wall Panel Layout
+    that lands outside the room waiting for it now stays in placing mode and
+    says so (`state.partitionMiss`, a line in the Partitions group) instead
+    of silently doing nothing.
+  - **DXF/PDF export** already carried the partition without any change —
+    checked by posting a job with one to `/api/dxf` and `/api/export`
+    (`kind: 'pdf'`) over curl: the DXF has a `PARTITION` text entity and the
+    PDF comes back a valid 27KB `%PDF-1.4`. `composeSheet`/`toDxf`/`toPdfPages`
+    only ever translate what `roomPlan` already drew, so nothing there needed
+    touching.
+  - **Not done, and deliberately not invented:** two partitions crossing, or
+    a partition touching an outline wall, draw as two independent unjoined
+    lines — no T-joint trim, no shared corner piece. That needs the same kind
+    of explicit per-junction shop rule `VertexOverride.through` already
+    requires for a re-entrant corner, and nothing here guesses one.
 
 ## What landed on 6 October 2026 — multi-room upload, in one place
 

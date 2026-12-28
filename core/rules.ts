@@ -78,6 +78,8 @@ export const DEFAULT_LABELS = {
   roof: 'Roof Panel',
   doorTopOuter: 'Door Top Panel (Outer)',
   doorTopInner: 'Door Top Panel (Inner)',
+  partitionOuter: 'Partition Wall (Outer)',
+  partitionInner: 'Partition Wall (Inner)',
 } as const;
 
 /**

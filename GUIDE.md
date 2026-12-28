@@ -90,6 +90,7 @@ tab chahiye jab kisi purane job ko verify karna ho.
 | Door kis taraf khulega | [Door ka hand](#door-ka-hand--lhs--rhs) |
 | Door ke upar ka panel | [Door top panel](#door-top-panel--3050-se-oonchi-wall-par) |
 | Flashing, aur apni flashing jodna | [Flashing](#flashing) |
+| Room ke andar ek khadi wall | [Partitions](#partitions) |
 | Error aa gaya | [Jo tool mana kar de](#jo-tool-mana-kar-de) |
 
 > **Ye guide app ke andar bhi khulti hai.** Screen ke upar dayein taraf
@@ -242,6 +243,32 @@ dimension chalti hai. Isliye mode badalne par kuchh khota nahi.
 > Flashing **running metre** me khareedi jaati hai aur panel count me kabhi
 > nahi jaati. Width wall thickness + 2 hoti hai. Butt joint par ek room-height
 > inner aur ek outer aur jud jaata hai.
+
+#### PARTITIONS
+
+Room ke **andar** ek seedhi khadi wall — room ki apni chaar deewaron se alag,
+jo room ko do rooms me nahi baantti aur kisi corner me nahi mudti. Do room ek
+wall share karein (upar wala **+ Room on this side**), wo ek alag cheez hai.
+
+1. **+ Partition** dabaiye — niche **Wall Panel Layout** drawing khul jaati
+   hai aur click karne ko tayyar ho jaati hai.
+2. Drawing me kisi bhi point par click kijiye. Wahi point wall ka **center**
+   ban jaata hai, aur wall **us wall ke parallel** khadi hoti hai jiske sabse
+   paas click hua.
+3. Click ke baad **Length** aur **Thickness** daal kar **Add partition**
+   dabaiye — nahi chahiye to **Cancel**.
+
+| Control | Kya karta hai |
+|---|---|
+| **+ Partition** | Placement mode on/off karta hai |
+| **Length** (har partition ki) | Wall kitni lambi — center fix rehta hai, lambai badhane-ghataane se dono taraf barabar badhti hai |
+| **Thickness** | Us wall ki apni motai, room ki wall thickness se alag ho sakti hai |
+| **×** | Wo partition hata deta hai |
+
+> BOQ me **Partition Wall (Outer)** aur **(Inner)** rows alag se chhapti hain —
+> room ki chaar deewaron jaisi hi ginti (blank +40, andar wali skin L-cut se
+> chhoti), par kisi corner panel ya floor/ceiling split me ye kabhi nahi
+> ginti.
 
 #### WALLS — har wall ka apna card
 
