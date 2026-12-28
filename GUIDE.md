@@ -268,6 +268,7 @@ wall share karein (upar wala **+ Room on this side**), wo ek alag cheez hai.
 | **Length** (har partition ki) | Wall kitni lambi — center fix rehta hai, lambai badhane-ghataane se dono taraf barabar badhti hai |
 | **Thickness** | Us wall ki apni motai, room ki wall thickness se alag ho sakti hai |
 | **Direction** | **Horizontal** ya **Vertical** — center wahi rehta hai, sirf orientation badalti hai. Click se auto-set hoti hai, par kabhi bhi badal sakte hain |
+| **Center in room** | Wall ko room ke exact beech mein le aata hai, bina length/direction badle — click se thoda idhar-udhar lag jaaye to ek button se theek kar dijiye |
 | **×** | Wo partition hata deta hai |
 
 > BOQ me **Partition Wall (Outer)** aur **(Inner)** rows alag se chhapti hain —

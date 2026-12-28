@@ -595,6 +595,46 @@ await t('a job is posted to /api/render on boot', () => {
   assert.equal(spec.rooms[0].outline.points.length, 4, 'a new room is a rectangle');
 });
 
+/**
+ * `partitionEnds` — regression for a real placement that came out wrong.
+ * Clamping each END independently (the first version) silently shortened a
+ * partition whenever the clicked centre sat off-centre and the typed length
+ * was long enough to overshoot one side: a 5550mm wall in a 5555mm-deep room,
+ * clicked away from the middle, was drawn 4450mm — the typed Length and the
+ * drawn panel disagreed, and the wall looked shoved against one side. Fixed
+ * by clamping the CENTRE along the wall's own axis instead, which keeps the
+ * full typed length and only slides it enough to stay inside the room.
+ */
+const partitionEndsOf = (pt: number[], dir: number[], len: number, box: { w: number; l: number }) =>
+  JSON.parse(
+    runInContext(
+      `JSON.stringify(partitionEnds(${JSON.stringify(pt)}, ${JSON.stringify(dir)}, ${len}, ${JSON.stringify(box)}))`,
+      app.ctx as never,
+    ) as string,
+  ) as [number[], number[]];
+
+await t('a centred click keeps the exact typed length', () => {
+  const [p1, p2] = partitionEndsOf([6041, 2500], [0, 1], 2000, { w: 12082, l: 5555 });
+  assert.equal(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]), 2000);
+  assert.deepEqual([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], [6041, 2500]);
+});
+
+await t('an off-centre click no longer shortens the typed length', () => {
+  // the exact numbers from the live bug: a 12082 x 5555 room, clicked near
+  // one side, Length typed as 5550 — the old code drew 4450
+  const [p1, p2] = partitionEndsOf([3000, 2800], [0, 1], 5550, { w: 12082, l: 5555 });
+  const len = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+  assert.ok(Math.abs(len - 5550) < 1e-6, `drawn ${len}mm, typed 5550mm`);
+  // both ends stay inside the room
+  assert.ok(p1[1] >= 0 && p1[1] <= 5555 && p2[1] >= 0 && p2[1] <= 5555);
+});
+
+await t('a length longer than the room itself is shortened only then, to the room', () => {
+  const [p1, p2] = partitionEndsOf([6041, 2500], [0, 1], 9000, { w: 12082, l: 5555 });
+  const len = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+  assert.equal(len, 5555);
+});
+
 type PostedJob = {
   rooms: Array<{ outline: { edges: Record<string, { door?: { hand?: string } }> } }>;
 };

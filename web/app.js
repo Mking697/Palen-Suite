@@ -447,21 +447,37 @@ function nearestWallDir(points, pt) {
 }
 
 /**
- * The two ends of a partition centred on `pt`, running `len` along `dir`,
- * clamped to the room's own bounding box so a long typed length cannot reach
- * past the outline it is drawn inside.
+ * The two ends of a partition centred on `pt`, running `len` along `dir`.
+ *
+ * Found from a real placement: clamping each END independently (the old
+ * version) silently shortened the wall whenever `pt` sat off-centre and
+ * `len` was long enough to overshoot one side — the typed Length then
+ * disagreed with what was actually drawn, and the whole wall looked shoved
+ * toward one wall instead of sitting where it was clicked. Clamping the
+ * CENTRE along the wall's own axis instead keeps the full typed length
+ * (sliding it just enough to stay inside the room) and only ever shortens it
+ * when the room itself is smaller than the length asked for.
  */
 function partitionEnds(pt, dir, len, box) {
-  const half = len / 2;
-  const clamp = (p) => [
-    Math.max(0, Math.min(box.w, p[0])),
-    Math.max(0, Math.min(box.l, p[1])),
-  ];
-  return [
-    clamp([pt[0] - dir[0] * half, pt[1] - dir[1] * half]),
-    clamp([pt[0] + dir[0] * half, pt[1] + dir[1] * half]),
-  ];
+  const vertical = Math.abs(dir[1]) > Math.abs(dir[0]);
+  const extent = vertical ? box.l : box.w; // the room's own span along the wall
+  const cross = vertical ? box.w : box.l; // the span across it
+  const axis = vertical ? 1 : 0;
+  const perp = vertical ? 0 : 1;
+  const half = Math.min(len, extent) / 2; // only shortened if the room itself is too small
+  const centre = Math.max(half, Math.min(extent - half, pt[axis]));
+  const across = Math.max(0, Math.min(cross, pt[perp]));
+  const p1 = [];
+  const p2 = [];
+  p1[axis] = centre - half;
+  p2[axis] = centre + half;
+  p1[perp] = across;
+  p2[perp] = across;
+  return [p1, p2];
 }
+
+/** The room's own bounding-box centre, in its local coordinates. */
+const roomCentre = (box) => [box.w / 2, box.l / 2];
 
 /** Where a click on an opened drawing's own SVG landed, in its own mm space. */
 function svgPointAt(holder, ev) {
@@ -635,6 +651,20 @@ function partitionsList(r) {
           refresh();
         },
       ),
+      (() => {
+        const centre = el('button', {
+          class: 'btn ghost',
+          type: 'button',
+          text: 'Center in room',
+        });
+        centre.addEventListener('click', () => {
+          const [p1, p2] = partitionEnds(roomCentre(box), dirOf(p), len, box);
+          p.p1 = p1;
+          p.p2 = p2;
+          refresh();
+        });
+        return centre;
+      })(),
     ]);
   });
 
@@ -706,6 +736,24 @@ function partitionsList(r) {
           renderForm();
         },
       ),
+      (() => {
+        const centre = el('button', {
+          class: 'btn ghost',
+          type: 'button',
+          text: 'Center in room',
+        });
+        centre.addEventListener('click', () => {
+          const len = Number(draft.length) || Math.hypot(
+            draft.p2[0] - draft.p1[0],
+            draft.p2[1] - draft.p1[1],
+          );
+          const [p1, p2] = partitionEnds(roomCentre(box), dirOf(draft), len, box);
+          draft.p1 = p1;
+          draft.p2 = p2;
+          renderForm();
+        });
+        return centre;
+      })(),
       el('div', { class: 'row2' }, [ok, cancel]),
     ]);
   }
