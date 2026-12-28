@@ -629,7 +629,7 @@ function addPartitionHandles(holder, cad, coordReadout) {
     window.addEventListener('click', swallow, true);
   };
 
-  state.rooms.forEach((room) => {
+  state.rooms.forEach((room, roomIndex) => {
     const box = geom(room).box;
     (room.partitions ?? []).forEach((p, partIndex) => {
       if (Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]) < 1 || p.thickness <= 0) return;
@@ -659,6 +659,10 @@ function addPartitionHandles(holder, cad, coordReadout) {
         // so the undo snapshot is taken here, before the first one, not on
         // mouseup when the commit is already done
         snapshotPartitions(room);
+        // a plain click (mousedown, then mouseup with barely any movement)
+        // opens the floating inline editor instead of counting as a drag
+        const downX = down.clientX;
+        const downY = down.clientY;
         const startP1 = [...p.p1];
         const startP2 = [...p.p2];
         const vertical = Math.abs(startP2[1] - startP1[1]) >= Math.abs(startP2[0] - startP1[0]);
@@ -701,12 +705,18 @@ function addPartitionHandles(holder, cad, coordReadout) {
           }
         };
 
-        const onUp = () => {
+        const onUp = (up) => {
           window.removeEventListener('mousemove', onMove);
           window.removeEventListener('mouseup', onUp);
           cad?.hidePreview();
-          // the drag is over; the sidebar's own Length/Thickness/Direction
-          // fields and the BOQ both pick up the new p1/p2 from here
+          // moved less than a few px between mousedown and mouseup: a plain
+          // click/select, not a drag — open this partition's floating
+          // on-canvas editor instead (addPartitionHandles never drops the
+          // move event entirely, so a true drag always clears well past this)
+          const moved = Math.hypot((up?.clientX ?? downX) - downX, (up?.clientY ?? downY) - downY);
+          if (moved < 5) state.selectedPartition = { roomIndex, partIndex };
+          // the drag (or click) is over; the sidebar's own Length/Thickness/
+          // Direction fields and the BOQ both pick up the new p1/p2 from here
           renderForm();
           refresh();
         };
@@ -760,6 +770,117 @@ function redoPartitions(r) {
 }
 
 /**
+ * A plain click anywhere else on the open Wall Panel Layout — not on a
+ * partition's own handle (those are swallowed before they ever reach here,
+ * see `armSwallow` in `addPartitionHandles`) — closes the floating editor.
+ * A no-op when nothing is selected, so it is safe to call unconditionally.
+ */
+function deselectPartitionOnOutsideClick(holder) {
+  if (!holder) return;
+  holder.addEventListener('click', () => {
+    if (!state.selectedPartition) return;
+    state.selectedPartition = null;
+    refresh();
+  });
+}
+
+/**
+ * The floating inline editor for whichever partition a plain click on one of
+ * `addPartitionHandles`' own handles just selected (`state.selectedPartition`)
+ * — the same Length/Thickness/Direction/Center fields `partitionsList` already
+ * builds from `partitionEditorFields`, just reachable without scrolling to the
+ * sidebar. An HTML overlay `<div>` appended straight into `holder` (`.draw-svg`)
+ * — never into the `<svg>` itself — positioned over the partition's own centre
+ * point; every `render()` tears the whole drawing down and calls this again,
+ * so it is rebuilt (or dropped) in step with the drawing rather than drifting
+ * from it after a drag, a room edit or a job switch.
+ */
+function renderPartitionEditorOverlay(holder, focusSave) {
+  activePartitionPanel = null;
+  const sel = state.selectedPartition;
+  if (!sel || !holder) return;
+  const room = state.rooms[sel.roomIndex];
+  const p = room?.partitions?.[sel.partIndex];
+  if (!room || !p) {
+    // the selection outlived the partition (deleted, room removed, new job)
+    state.selectedPartition = null;
+    return;
+  }
+  const svg = holder.querySelector('svg');
+  if (!svg) return; // no drawing open, or the 3D view is showing instead
+  const vb = svg.viewBox?.baseVal;
+  if (!vb || !vb.width || !vb.height) return;
+  const box = geom(room).box;
+
+  const del = el('button', {
+    class: 'chain-del',
+    type: 'button',
+    text: '×',
+    title: 'remove this partition',
+  });
+  del.addEventListener('click', () => {
+    room.partitions.splice(sel.partIndex, 1);
+    state.selectedPartition = null;
+    renderForm();
+    refresh();
+  });
+
+  const { nodes, lengthInput, thicknessInput } = partitionEditorFields(p, box, room, {
+    onEdit: refresh,
+    onMove: () => {
+      renderForm();
+      refresh();
+    },
+  });
+
+  const panel = el('div', { class: 'partition-editor' }, [
+    el('div', { class: 'extra-flash-head' }, [
+      el('b', { text: `Partition ${sel.partIndex + 1}` }),
+      del,
+    ]),
+    ...nodes,
+  ]);
+  // a click or drag inside the panel must never fall through to the
+  // drawing's own click handler (which would read it as "deselect" or, while
+  // placing a new partition elsewhere, as a placement click)
+  panel.addEventListener('mousedown', (e) => e.stopPropagation());
+  panel.addEventListener('click', (e) => e.stopPropagation());
+  holder.appendChild(panel);
+  activePartitionPanel = panel;
+
+  if (focusSave) {
+    const toFocus = focusSave.which === 'thickness' ? thicknessInput : lengthInput;
+    if (toFocus) {
+      toFocus.focus();
+      if (focusSave.start != null) {
+        try {
+          toFocus.setSelectionRange(focusSave.start, focusSave.end);
+        } catch {
+          /* not every input type supports a caret (see field()/CLAUDE.md) */
+        }
+      }
+    }
+  }
+
+  // the partition's own centre, in job-space mm — the inverse of svgPointAt:
+  // project it through the SVG's viewBox back to a CSS pixel position inside
+  // `holder`, which is where `position: absolute` resolves against (see
+  // `.partition-editor` / `.draw-svg` in styles.css)
+  const svgRect = svg.getBoundingClientRect();
+  const holderRect = holder.getBoundingClientRect();
+  if (!svgRect.width || !svgRect.height) return; // not laid out yet
+  const mid = midOf(p);
+  const jobX = mid[0] + room.x;
+  const jobY = mid[1] + room.y;
+  const left =
+    svgRect.left - holderRect.left + holder.scrollLeft + (jobX - vb.x) * (svgRect.width / vb.width);
+  const top =
+    svgRect.top - holderRect.top + holder.scrollTop + (jobY - vb.y) * (svgRect.height / vb.height);
+  panel.style.left = `${left}px`;
+  panel.style.top = `${top}px`;
+}
+
+/**
  * The partitions placed on this room — a freestanding wall per entry, typed
  * length and thickness, positioned by a click on the drawing. Nothing here
  * is derived off the outline the way a real wall is; each prints on the BOQ
@@ -784,10 +905,87 @@ function setOrientation(p, v, box) {
   p.p2 = p2;
 }
 
+/**
+ * Length, Thickness, Direction and Center-in-room for one partition — the
+ * same mutation code `partitionsList`'s own sidebar row and the floating
+ * on-canvas editor (`renderPartitionEditorOverlay`) both build from, so the
+ * two can never drift apart. Length/Thickness only ever call `onEdit()`
+ * (never `renderForm()`), exactly like every other typed dimension — losing
+ * that would reintroduce the caret-loss bug `CLAUDE.md` documents. Direction
+ * and Center can move the whole partition, so they call `onMove()` instead,
+ * which the caller may also use to re-run `renderForm()`.
+ *
+ * Returns `{ nodes, lengthInput, thicknessInput }` — `nodes` is what to put
+ * on screen, and the two inputs are handed back so a caller that itself gets
+ * rebuilt (the floating panel, wiped by every `render()`) can restore focus
+ * and the caret across that rebuild without reaching for `querySelector`.
+ */
+function partitionEditorFields(p, box, r, { onEdit, onMove }) {
+  const len = Math.round(Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]));
+
+  const lengthField = field(
+    'Length',
+    len,
+    (v) => {
+      snapshotPartitions(r);
+      const n = Number(v) || 0;
+      const [np1, np2] = partitionEnds(midOf(p), dirOf(p), n, box);
+      p.p1 = np1;
+      p.p2 = np2;
+      onEdit();
+    },
+    { unit: 'mm' },
+  );
+  const lengthInput = lengthField.children[lengthField.children.length - 1];
+  if (lengthInput) lengthInput.dataset.field = 'length';
+
+  const thicknessField = field(
+    'Thickness',
+    p.thickness,
+    (v) => {
+      snapshotPartitions(r);
+      p.thickness = v;
+      onEdit();
+    },
+    { unit: 'mm' },
+  );
+  const thicknessInput = thicknessField.children[thicknessField.children.length - 1];
+  if (thicknessInput) thicknessInput.dataset.field = 'thickness';
+
+  const direction = select(
+    'Direction',
+    orientationOf(p),
+    [
+      ['h', 'Horizontal'],
+      ['v', 'Vertical'],
+    ],
+    (v) => {
+      snapshotPartitions(r);
+      setOrientation(p, v, box);
+      onMove();
+    },
+  );
+
+  const centre = el('button', { class: 'btn ghost', type: 'button', text: 'Center in room' });
+  centre.addEventListener('click', () => {
+    snapshotPartitions(r);
+    const curLen = Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]);
+    const [p1, p2] = partitionEnds(roomCentre(box), dirOf(p), curLen, box);
+    p.p1 = p1;
+    p.p2 = p2;
+    onMove();
+  });
+
+  return {
+    nodes: [el('div', { class: 'row2' }, [lengthField, thicknessField]), direction, centre],
+    lengthInput,
+    thicknessInput,
+  };
+}
+
 function partitionsList(r) {
   const box = geom(r).box;
   const rows = r.partitions.map((p, i) => {
-    const len = Math.round(Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]));
     const del = el('button', {
       class: 'chain-del',
       type: 'button',
@@ -801,62 +999,17 @@ function partitionsList(r) {
       refresh();
     });
 
+    const { nodes } = partitionEditorFields(p, box, r, {
+      onEdit: refresh,
+      onMove: () => {
+        renderForm();
+        refresh();
+      },
+    });
+
     return el('div', { class: 'extra-flash' }, [
       el('div', { class: 'extra-flash-head' }, [el('b', { text: `Partition ${i + 1}` }), del]),
-      el('div', { class: 'row2' }, [
-        field(
-          'Length',
-          len,
-          (v) => {
-            snapshotPartitions(r);
-            const n = Number(v) || 0;
-            const [np1, np2] = partitionEnds(midOf(p), dirOf(p), n, box);
-            p.p1 = np1;
-            p.p2 = np2;
-            refresh();
-          },
-          { unit: 'mm' },
-        ),
-        field(
-          'Thickness',
-          p.thickness,
-          (v) => {
-            snapshotPartitions(r);
-            p.thickness = v;
-            refresh();
-          },
-          { unit: 'mm' },
-        ),
-      ]),
-      select(
-        'Direction',
-        orientationOf(p),
-        [
-          ['h', 'Horizontal'],
-          ['v', 'Vertical'],
-        ],
-        (v) => {
-          snapshotPartitions(r);
-          setOrientation(p, v, box);
-          renderForm();
-          refresh();
-        },
-      ),
-      (() => {
-        const centre = el('button', {
-          class: 'btn ghost',
-          type: 'button',
-          text: 'Center in room',
-        });
-        centre.addEventListener('click', () => {
-          snapshotPartitions(r);
-          const [p1, p2] = partitionEnds(roomCentre(box), dirOf(p), len, box);
-          p.p1 = p1;
-          p.p2 = p2;
-          refresh();
-        });
-        return centre;
-      })(),
+      ...nodes,
     ]);
   });
 
@@ -1180,6 +1333,13 @@ const state = {
   partitionDraft: null,
   /** the room name a placement click just missed, shown once until retried */
   partitionMiss: null,
+  /**
+   * The partition whose floating on-canvas editor is open — `{ roomIndex,
+   * partIndex } | null`. Set by a plain click (not a drag) on one of its own
+   * handles (`addPartitionHandles`); cleared by Escape or a click elsewhere
+   * on the drawing (`render`). Only one at a time.
+   */
+  selectedPartition: null,
 };
 
 /**
@@ -2717,6 +2877,32 @@ function uploadedDrawingPanel(u) {
 let outSlot = null;
 let outBody = null;
 let shownDrawing = null;
+/** the floating partition editor built by the last `render()`, if any */
+let activePartitionPanel = null;
+
+/**
+ * What to put back into the floating partition editor's own field after
+ * `render()` rebuilds it out from under the estimator's cursor — same
+ * problem `renderForm` already solves for the left-hand form, scoped to the
+ * one field this panel can have focused. Read before the old drawing is torn
+ * down; restored once the new one (and its editor, if still selected) exists.
+ */
+function capturePartitionEditorFocus() {
+  if (!activePartitionPanel) return null;
+  const active = document.activeElement;
+  if (!active || !activePartitionPanel.contains(active)) return null;
+  const which = active.dataset?.field;
+  if (!which) return null;
+  let start = null;
+  let end = null;
+  try {
+    start = active.selectionStart;
+    end = active.selectionEnd;
+  } catch {
+    /* not every input type supports a caret (see field()/CLAUDE.md) */
+  }
+  return { which, start, end };
+}
 
 function outTargets() {
   const root = $('#out');
@@ -2792,6 +2978,7 @@ function releaseStaleExact() {
 }
 
 async function render() {
+  const partitionFocus = capturePartitionEditorFocus();
   releaseStaleExact();
   const spec = jobSpec();
   const res = await fetch('/api/render', {
@@ -2859,6 +3046,10 @@ async function render() {
   // Every view of the job on one canvas, the way a drawing office issues a
   // sheet. The individual pictures are still exportable one by one underneath —
   // the drawing office asks for a single view's DXF often enough to keep it.
+  // Declared out here (rather than `const` inside the `if` below) so the
+  // floating partition editor's own render call always has it, even as
+  // `null` when there is nothing to draw yet.
+  let holder = null;
   if (data.sheet?.drawable) {
     const dxf = el('button', { class: 'btn', type: 'button', text: 'DXF — whole sheet' });
     dxf.addEventListener('click', () => downloadSheetDxf(data.jobNo));
@@ -2886,7 +3077,7 @@ async function render() {
     }
 
     const open = openView(data);
-    const holder = el('div', { class: 'draw-svg' });
+    holder = el('div', { class: 'draw-svg' });
     let coordReadout = null;
     // Wall Panel Layout is one job-wide view (every room's plan on one sheet
     // — see core/draw/jobplan.ts), titled off the job number, never a room.
@@ -2995,6 +3186,8 @@ async function render() {
           renderForm();
           refresh();
         });
+      } else if (open.title === layoutTitle) {
+        deselectPartitionOnOutsideClick(holder);
       }
     }
 
@@ -3066,6 +3259,7 @@ async function render() {
   if (data.flashing?.rooms?.length) parts.push(flashingBlock(data.flashing));
 
   out.replaceChildren(...parts);
+  renderPartitionEditorOverlay(holder, partitionFocus);
 }
 
 const COLS = [
@@ -5445,5 +5639,16 @@ async function boot() {
   render();
   wireLanding();
 }
+
+/**
+ * Escape clears a selected partition's floating on-canvas editor, from
+ * anywhere on the page — not only while the drawing itself has focus.
+ */
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.selectedPartition) {
+    state.selectedPartition = null;
+    refresh();
+  }
+});
 
 boot();

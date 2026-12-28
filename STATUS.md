@@ -6,6 +6,47 @@ file says what has actually happened and what is next.
 
 Last updated: 28 December 2026.
 
+## What landed on 28 December 2026 — a floating inline editor on the drawing
+
+**A plain click on a partition's own handle selects it and opens Length/
+Thickness/Direction/Center/Delete right there on the drawing** — no scrolling
+to the sidebar to edit a wall once it exists. The other half of "up next" in
+the drag-handles entry below, alongside undo/redo above.
+
+- `web/app.js` — `partitionEditorFields(p, box, r, {onEdit, onMove})`: the
+  Length/Thickness/Direction/Center mutation code, factored out once so the
+  sidebar's own `partitionsList` row and this new floating panel both build
+  from it — editing either one can never drift from the other, and both now
+  call `snapshotPartitions(r)` before mutating, so dragging the partition
+  editor fields undoes/redoes the same as the sidebar's.
+- `addPartitionHandles`'s drag now tells a click from a drag by movement
+  (under 5px between mousedown and mouseup counts as a click, not a drag):
+  a click sets `state.selectedPartition = {roomIndex, partIndex}`, which
+  `renderPartitionEditorOverlay` turns into an HTML overlay `<div>` placed
+  over the partition's own centre point inside `.draw-svg` (projecting the
+  mm coordinate back through the SVG's viewBox to a CSS position — the
+  inverse of `svgPointAt`), rebuilt every `render()` so it never drifts from
+  the drawing after a drag, a room edit, or a job switch. `Escape`, or a
+  click elsewhere on the drawing (`deselectPartitionOnOutsideClick`), closes
+  it; the panel itself swallows its own clicks/mousedowns so they are never
+  misread as a deselect or a new-partition placement.
+- `web/styles.css` — `.draw-svg` is now `position: relative` (needed for the
+  overlay's own absolute positioning); `.partition-editor` panel styling,
+  hidden under `@media print`.
+- `core/verify/web.test.ts` grew by 9 tests (81 → 90): select-on-click vs.
+  no-select-on-drag, panel content and position, the sidebar and the panel
+  agreeing on the same mutation, Delete, outside-click deselect, Escape.
+- Checked end to end in `npm run dev`: placed a partition, a plain click on
+  its handle opened the panel over the wall showing `2000 x 100mm`, editing
+  Length to `1200` updated the drawing and the BOQ (`Partition Wall (Outer)
+  1200 x 2590`) live, Escape closed it.
+- `npm run check` still `ALL ROWS MATCH across 3 jobs`, same 9 deviations.
+- **Known trade-off:** editing a partition from the floating panel can leave
+  the sidebar's own Length/Thickness text visually stale until the next
+  `renderForm()` (and vice versa) — the same caret-safety constraint
+  CLAUDE.md already imposes elsewhere; the underlying data and the BOQ are
+  always correct either way.
+
 ## What landed on 28 December 2026 — partition undo/redo
 
 **Ctrl+Z/Ctrl+Y (or Ctrl+Shift+Z), plus Undo/Redo buttons, for partition
@@ -89,9 +130,8 @@ straight segment (`p1`/`p2`); see "Not done" below.
     button already covers exact centring; a drag that snaps to the panel
     module or to round numbers on its own was asked for but not built this
     pass.
-  - **Undo/redo** and **a floating inline editor at the selected wall**
-    (instead of scrolling to the sidebar) were asked for in the same message
-    and are up next — see "What to do next".
+  - **Undo/redo** and **a floating inline editor at the selected wall** were
+    asked for in the same message — both built, see the two entries above.
 
 ## What landed on 28 December 2026 — click-to-place internal partitions
 

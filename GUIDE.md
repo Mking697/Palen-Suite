@@ -281,6 +281,8 @@ Length/Thickness box aur BOQ dono apne aap sahi ho jaate hain.
 | **Thickness** | Us wall ki apni motai, room ki wall thickness se alag ho sakti hai |
 | **Direction** | **Horizontal** ya **Vertical** — center wahi rehta hai, sirf orientation badalti hai. Click se auto-set hoti hai, par kabhi bhi badal sakte hain |
 | **Center in room** | Wall ko room ke exact beech mein le aata hai, bina length/direction badle — click se thoda idhar-udhar lag jaaye to ek button se theek kar dijiye |
+| **Undo / Redo** | Partition par kiya gaya aakhri badlaav (add, delete, field, Center, drag) wapas/aage le aata hai — khaali ho to button greyed out. Keyboard se bhi: **Ctrl+Z** / **Ctrl+Y** (ya Ctrl+Shift+Z), sirf us room ke liye, text box mein type karte waqt nahi chalega |
+| **× (drawing ke floating panel mein bhi)** | Kisi bhi partition ke handle par **plain click** (drag nahi) karne se wahi Length/Thickness/Direction/Center/× ek chhoti panel mein seedhe drawing par khul jaati hai — sidebar tak scroll nahi karna padta. **Escape** ya drawing par kahin aur click karne se band ho jaati hai |
 | **×** | Wo partition hata deta hai |
 
 > BOQ me **Partition Wall (Outer)** aur **(Inner)** rows alag se chhapti hain —

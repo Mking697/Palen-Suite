@@ -51,6 +51,7 @@ class StubEl {
   ownText = '';
   html = '';
   style: Record<string, unknown> = {};
+  dataset: Record<string, string> = {};
   parentNode: StubEl | null = null;
   scrollTop = 0;
   #selStart = 0;
