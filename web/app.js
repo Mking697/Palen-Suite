@@ -476,6 +476,86 @@ function svgPointAt(holder, ev) {
   ];
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/**
+ * AutoCAD-style crosshair and (while placing a partition) a dashed preview of
+ * the wall the next click would make — both drawn straight into the SVG, so
+ * they move with the cursor at no cost of a server round trip. Nothing here
+ * is sent anywhere or saved; it is undone the instant the drawing is next
+ * rebuilt (every `render()` replaces the SVG markup wholesale).
+ */
+function addCadOverlay(holder) {
+  const svg = holder.querySelector('svg');
+  if (!svg) return null;
+  const vb = svg.viewBox.baseVal;
+  const thin = Math.max(1, vb.width * 0.0006);
+
+  const crossLine = () => {
+    const l = document.createElementNS(SVG_NS, 'line');
+    l.setAttribute('stroke', '#2f6fd1');
+    l.setAttribute('stroke-width', String(thin));
+    l.setAttribute('stroke-dasharray', `${vb.width * 0.012},${vb.width * 0.008}`);
+    l.setAttribute('opacity', '0.6');
+    l.style.display = 'none';
+    svg.appendChild(l);
+    return l;
+  };
+  const vLine = crossLine();
+  const hLine = crossLine();
+
+  const preview = document.createElementNS(SVG_NS, 'line');
+  preview.setAttribute('stroke', '#6a3fa0');
+  preview.setAttribute('stroke-width', String(thin * 4));
+  preview.setAttribute('stroke-dasharray', `${vb.width * 0.02},${vb.width * 0.01}`);
+  preview.setAttribute('opacity', '0.85');
+  preview.style.display = 'none';
+  svg.appendChild(preview);
+
+  const centreDot = document.createElementNS(SVG_NS, 'circle');
+  centreDot.setAttribute('r', String(thin * 6));
+  centreDot.setAttribute('fill', '#6a3fa0');
+  centreDot.style.display = 'none';
+  svg.appendChild(centreDot);
+
+  return {
+    /** move the crosshair to this SVG-space point */
+    cross(pt) {
+      vLine.setAttribute('x1', pt[0]);
+      vLine.setAttribute('y1', vb.y);
+      vLine.setAttribute('x2', pt[0]);
+      vLine.setAttribute('y2', vb.y + vb.height);
+      hLine.setAttribute('x1', vb.x);
+      hLine.setAttribute('y1', pt[1]);
+      hLine.setAttribute('x2', vb.x + vb.width);
+      hLine.setAttribute('y2', pt[1]);
+      vLine.style.display = '';
+      hLine.style.display = '';
+    },
+    /** draw the would-be partition — its centre and its full length */
+    showPreview(p1, p2, centre) {
+      preview.setAttribute('x1', p1[0]);
+      preview.setAttribute('y1', p1[1]);
+      preview.setAttribute('x2', p2[0]);
+      preview.setAttribute('y2', p2[1]);
+      preview.style.display = '';
+      centreDot.setAttribute('cx', centre[0]);
+      centreDot.setAttribute('cy', centre[1]);
+      centreDot.style.display = '';
+    },
+    hidePreview() {
+      preview.style.display = 'none';
+      centreDot.style.display = 'none';
+    },
+    hide() {
+      vLine.style.display = 'none';
+      hLine.style.display = 'none';
+      preview.style.display = 'none';
+      centreDot.style.display = 'none';
+    },
+  };
+}
+
 /**
  * The partitions placed on this room — a freestanding wall per entry, typed
  * length and thickness, positioned by a click on the drawing. Nothing here
@@ -2555,10 +2635,13 @@ async function render() {
       // box, so it stays visible on a sheet metres wide rather than sitting
       // off-screen at the very bottom of the scrolled content.
       coordReadout = el('span', { class: 'coord-readout', text: 'Move the pointer over the drawing for its X/Y' });
+      const cad = addCadOverlay(holder);
       holder.addEventListener('mousemove', (e) => {
         const pt = svgPointAt(holder, e);
         if (!pt) return;
+        cad?.cross(pt);
         let text = `X ${Math.round(pt[0])}  Y ${Math.round(pt[1])} mm`;
+        let showedPreview = false;
         if (placingRoom && open && open.title === placingTitle) {
           const g = geom(placingRoom);
           const local = [pt[0] - placingRoom.x, pt[1] - placingRoom.y];
@@ -2571,13 +2654,25 @@ async function render() {
           if (inside) {
             const dir = nearestWallDir(g.points, local);
             const orient = Math.abs(dir[0]) >= Math.abs(dir[1]) ? 'Horizontal' : 'Vertical';
-            text += `  \u00b7  ${placingRoom.name}: ${Math.round(local[0])}, ${Math.round(local[1])} \u2014 ${orient}`;
+            const defLen = Math.max(200, Math.min(2000, g.box.w, g.box.l));
+            const [lp1, lp2] = partitionEnds(local, dir, defLen, g.box);
+            text +=
+              `  \u00b7  ${placingRoom.name}: ${Math.round(local[0])}, ${Math.round(local[1])} \u2014 ` +
+              `${orient}, ${Math.round(defLen)} mm`;
+            cad?.showPreview(
+              [lp1[0] + placingRoom.x, lp1[1] + placingRoom.y],
+              [lp2[0] + placingRoom.x, lp2[1] + placingRoom.y],
+              pt,
+            );
+            showedPreview = true;
           }
         }
+        if (!showedPreview) cad?.hidePreview();
         coordReadout.textContent = text;
       });
       holder.addEventListener('mouseleave', () => {
         coordReadout.textContent = '';
+        cad?.hide();
       });
 
       if (!open) {

@@ -252,9 +252,13 @@ wall share karein (upar wala **+ Room on this side**), wo ek alag cheez hai.
 
 1. **+ Partition** dabaiye — niche **Wall Panel Layout** drawing khul jaati
    hai aur click karne ko tayyar ho jaati hai.
-2. Drawing me kisi bhi point par click kijiye. Wahi point wall ka **center**
-   ban jaata hai, aur wall **us wall ke parallel** khadi hoti hai jiske sabse
-   paas click hua — ya **Direction** se khud Horizontal/Vertical chun lijiye.
+2. Drawing me mouse ghumaiye — ek **crosshair** (AutoCAD jaisa, do dashed
+   lines) cursor ke saath chalti hai, aur ek halki purple dashed line us
+   wall ka **live preview** dikhati hai jo abhi click karne par banegi —
+   uska center (ek dot) aur length dono. Click kijiye: wahi point wall ka
+   center ban jaata hai, aur wall **us wall ke parallel** khadi hoti hai
+   jiske sabse paas click hua — ya **Direction** se khud Horizontal/Vertical
+   chun lijiye.
 3. Click ke baad **Length**, **Thickness** aur **Direction** daal kar **Add
    partition** dabaiye — nahi chahiye to **Cancel**.
 
