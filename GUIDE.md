@@ -254,15 +254,16 @@ wall share karein (upar wala **+ Room on this side**), wo ek alag cheez hai.
    hai aur click karne ko tayyar ho jaati hai.
 2. Drawing me kisi bhi point par click kijiye. Wahi point wall ka **center**
    ban jaata hai, aur wall **us wall ke parallel** khadi hoti hai jiske sabse
-   paas click hua.
-3. Click ke baad **Length** aur **Thickness** daal kar **Add partition**
-   dabaiye — nahi chahiye to **Cancel**.
+   paas click hua — ya **Direction** se khud Horizontal/Vertical chun lijiye.
+3. Click ke baad **Length**, **Thickness** aur **Direction** daal kar **Add
+   partition** dabaiye — nahi chahiye to **Cancel**.
 
 | Control | Kya karta hai |
 |---|---|
 | **+ Partition** | Placement mode on/off karta hai |
 | **Length** (har partition ki) | Wall kitni lambi — center fix rehta hai, lambai badhane-ghataane se dono taraf barabar badhti hai |
 | **Thickness** | Us wall ki apni motai, room ki wall thickness se alag ho sakti hai |
+| **Direction** | **Horizontal** ya **Vertical** — center wahi rehta hai, sirf orientation badalti hai. Click se auto-set hoti hai, par kabhi bhi badal sakte hain |
 | **×** | Wo partition hata deta hai |
 
 > BOQ me **Partition Wall (Outer)** aur **(Inner)** rows alag se chhapti hain —

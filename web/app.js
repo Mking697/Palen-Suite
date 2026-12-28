@@ -490,6 +490,16 @@ const dirOf = (p) => {
   const len = Math.hypot(dx, dy) || 1;
   return [dx / len, dy / len];
 };
+/** 'h' (running left-right) or 'v' (running top-bottom) — read off the ends. */
+const orientationOf = (p) => (Math.abs(dirOf(p)[0]) >= Math.abs(dirOf(p)[1]) ? 'h' : 'v');
+/** Turn a partition (or the draft) Horizontal/Vertical, centre and length kept. */
+function setOrientation(p, v, box) {
+  const dir = v === 'v' ? [0, 1] : [1, 0];
+  const len = Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]);
+  const [p1, p2] = partitionEnds(midOf(p), dir, len, box);
+  p.p1 = p1;
+  p.p2 = p2;
+}
 
 function partitionsList(r) {
   const box = geom(r).box;
@@ -532,6 +542,19 @@ function partitionsList(r) {
           { unit: 'mm' },
         ),
       ]),
+      select(
+        'Direction',
+        orientationOf(p),
+        [
+          ['h', 'Horizontal'],
+          ['v', 'Vertical'],
+        ],
+        (v) => {
+          setOrientation(p, v, box);
+          renderForm();
+          refresh();
+        },
+      ),
     ]);
   });
 
@@ -591,6 +614,18 @@ function partitionsList(r) {
           unit: 'mm',
         }),
       ]),
+      select(
+        'Direction',
+        orientationOf(draft),
+        [
+          ['h', 'Horizontal'],
+          ['v', 'Vertical'],
+        ],
+        (v) => {
+          setOrientation(draft, v, box);
+          renderForm();
+        },
+      ),
       el('div', { class: 'row2' }, [ok, cancel]),
     ]);
   }
@@ -602,7 +637,8 @@ function partitionsList(r) {
         'A straight wall standing inside this room, not part of its outline — click ' +
         '"+ Partition", then click a point in the Wall Panel Layout below. That point ' +
         'becomes the wall\u2019s centre, running parallel to whichever wall the click lands ' +
-        'nearest, and you type its length and thickness.',
+        'nearest by default — pick Direction to force it Horizontal or Vertical instead ' +
+        '— and you type its length and thickness.',
     }),
     placing && state.partitionMiss
       ? el('p', {
