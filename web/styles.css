@@ -627,8 +627,23 @@ body.signed-out .gate {
 .uploaded-view { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 embed.uploaded-view { width: 100%; height: 40vh; min-height: 300px; }
 .uploaded-drawing .link-go { display: inline-block; margin-top: 10px; min-height: 40px; line-height: 40px; }
-.draw-svg { padding: 16px; overflow-x: auto; text-align: center; }
+.draw-svg { padding: 16px; overflow-x: auto; text-align: center; position: relative; }
 .draw-svg svg { max-width: 100%; height: auto; }
+
+/* the floating inline editor for a selected partition — an HTML overlay on
+   top of the drawing itself, not inside the SVG. Positioned in JS
+   (renderPartitionEditorOverlay in web/app.js) relative to .draw-svg's own
+   padding box, which is why that box needs `position: relative` above; kept
+   inside .draw-svg's own scroll/clip so a wide sheet on a phone still never
+   pushes the page sideways. */
+.partition-editor {
+  position: absolute; transform: translate(-50%, -50%);
+  z-index: 20; width: 220px; max-width: calc(100% - 20px);
+  background: #fff; text-align: left; cursor: default;
+  border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .22); padding: 10px;
+}
+.partition-editor .extra-flash-head { margin-bottom: 6px; }
 
 /* AutoCAD-style cursor readout, beside the view's own title — X/Y in the
    drawing's own millimetres, filled in on mousemove over it */
@@ -760,6 +775,8 @@ tr.total td.desc { text-transform: uppercase; letter-spacing: .5px; font-size: 1
   .draw-tools, .dl-row { display: none; }
   /* the uploaded drawing is a reference on screen, not part of the issued sheet */
   .uploaded-drawing, .out-slot { display: none; }
+  /* an editing affordance, never part of the printed sheet */
+  .partition-editor { display: none; }
 }
 
 /* ---------- narrow screens ---------- */

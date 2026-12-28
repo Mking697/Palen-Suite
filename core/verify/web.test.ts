@@ -63,6 +63,9 @@ class StubEl {
   style: Record<string, unknown> = {};
   parentNode: StubEl | null = null;
   scrollTop = 0;
+  scrollLeft = 0;
+  /** real SVG elements carry this; set it directly on the stub when a test needs it */
+  viewBox: { baseVal: { x: number; y: number; width: number; height: number } } | undefined;
 
   /*
    * The caret, and it refuses to be read on a number input — because Chrome
@@ -163,7 +166,20 @@ class StubEl {
   getContext() {
     return CANVAS_CTX;
   }
-  querySelector() {
+  /**
+   * Minimal, deliberately not a real CSS engine: a bare tag name (`'svg'`)
+   * or a single `.class` — the only two forms `web/app.js` itself asks for
+   * on an element (as opposed to `document.querySelector`, which goes
+   * through the page's own `#id` map below). Extend here, not with a real
+   * selector library, if a future feature needs more.
+   */
+  querySelector(sel: string): StubEl | null {
+    for (const n of walk(this)) {
+      if (n === this) continue;
+      if (sel.startsWith('.') ? n.className.split(/\s+/).includes(sel.slice(1)) : n.tag === sel) {
+        return n;
+      }
+    }
     return null;
   }
   querySelectorAll() {
@@ -272,6 +288,8 @@ interface Harness {
   asked: string[];
   answerWith: (value: string | null) => void;
   confirmWith: (value: boolean) => void;
+  /** fire a `window.addEventListener` handler the way the browser would */
+  fireWindow: (type: string, ev?: Record<string, unknown>) => void;
 }
 
 /**
@@ -301,6 +319,7 @@ function harness(
 
   const document = {
     createElement: (tag: string) => new StubEl(tag),
+    createElementNS: (_ns: string, tag: string) => new StubEl(tag),
     createTextNode: (text: string) => ({ textContent: String(text) }),
     createDocumentFragment: () => new StubEl('#fragment'),
     querySelector: (sel: string) => ids.get(sel) ?? null,
@@ -348,10 +367,24 @@ function harness(
     removeItem: (k: string) => void stored.delete(k),
   };
 
+  /** every `window.addEventListener` registration, so a test can fire one */
+  const winListeners = new Map<string, Array<(ev: unknown) => void>>();
+
   const win: Record<string, unknown> = {
     print: () => {},
     devicePixelRatio: 1,
-    addEventListener: () => {},
+    addEventListener: (type: string, fn: (ev: unknown) => void) => {
+      const list = winListeners.get(type) ?? [];
+      list.push(fn);
+      winListeners.set(type, list);
+    },
+    removeEventListener: (type: string, fn: (ev: unknown) => void) => {
+      const list = winListeners.get(type) ?? [];
+      winListeners.set(
+        type,
+        list.filter((f: (ev: unknown) => void) => f !== fn),
+      );
+    },
     localStorage,
     prompt: (question: string) => {
       asked.push(question);
@@ -423,6 +456,11 @@ function harness(
     asked,
     answerWith: (value: string | null) => void (answer = value),
     confirmWith: (value: boolean) => void (confirmed = value),
+    fireWindow: (type: string, ev: Record<string, unknown> = {}) => {
+      for (const fn of winListeners.get(type) ?? []) {
+        fn({ preventDefault() {}, stopPropagation() {}, ...ev });
+      }
+    },
   };
 }
 
@@ -634,6 +672,179 @@ await t('a length longer than the room itself is shortened only then, to the roo
   const len = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
   assert.equal(len, 5555);
 });
+
+/**
+ * The floating inline editor for a selected partition — an HTML overlay the
+ * drawing's own click handles open, positioned on top of the drawing itself.
+ *
+ * `document.querySelector`/`innerHTML` are not a real HTML parser in this
+ * stub (see the harness above), so a drawing opened through a real `render()`
+ * never has an actual `<svg>` child to find. These tests build the one piece
+ * `addPartitionHandles`/`renderPartitionEditorOverlay` need by hand — a
+ * `.draw-svg` holder with a real stub `<svg>` child carrying a `viewBox` and
+ * a 1:1 mm-to-px `getBoundingClientRect` — and call the real, non-exported
+ * functions through `app.ctx` the same way `partitionEndsOf` above does,
+ * rather than re-deriving their logic here or skipping the coverage.
+ */
+
+/** A tiny breadth-first search, run inside the vm, for one of a panel's own inputs. */
+const FIND_FIELD = `
+  function findField(root, name) {
+    const stack = [root];
+    while (stack.length) {
+      const n = stack.shift();
+      if (!n || !n.tag) continue;
+      if (n.tag === 'input' && n.dataset && n.dataset.field === name) return n;
+      if (n.children) stack.push(...n.children);
+    }
+    return null;
+  }
+`;
+
+/** Run `code` inside `app`'s own vm context; `undefined` comes back as `null`. */
+const run = (code: string): any =>
+  JSON.parse(
+    runInContext(
+      `(() => { const __r = (() => { ${code} })(); return JSON.stringify(__r === undefined ? null : __r); })()`,
+      app.ctx as never,
+    ) as string,
+  );
+
+/**
+ * A 3050 x 4575 room (the form's own default) with one vertical partition
+ * down its middle, and a stub drawing scaled 1mm : 1px so a handle's own
+ * mm coordinates can be used directly as `clientX`/`clientY` in a test.
+ */
+const setupPartitionDrawing = () =>
+  run(`
+    state.rooms[0].partitions = [{ p1: [1500, 0], p2: [1500, 4575], thickness: 100 }];
+    state.selectedPartition = null;
+    const holder = document.createElement('div');
+    holder.className = 'draw-svg';
+    holder.getBoundingClientRect = () => ({ left: 0, top: 0, width: 3050, height: 4575 });
+    const svg = document.createElement('svg');
+    svg.viewBox = { baseVal: { x: 0, y: 0, width: 3050, height: 4575 } };
+    svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 3050, height: 4575 });
+    holder.appendChild(svg);
+    addPartitionHandles(holder, null, null);
+    globalThis.__holder = holder;
+    globalThis.__svg = svg;
+    return { handleCount: svg.children.length };
+  `);
+
+await t('every partition on the layout gets three handles — two ends, one centre', () => {
+  const { handleCount } = setupPartitionDrawing();
+  assert.equal(handleCount, 3);
+});
+
+await t('a plain click on a handle selects that partition (not a drag)', async () => {
+  setupPartitionDrawing();
+  run(`globalThis.__svg.children[0].fire('mousedown', { clientX: 1500, clientY: 0 });`);
+  app.fireWindow('mouseup', { clientX: 1500, clientY: 0 }); // no movement at all
+  assert.deepEqual(run('return state.selectedPartition;'), { roomIndex: 0, partIndex: 0 });
+  await settle(); // drain the refresh() the (de)selection queued
+});
+
+await t('a real drag past the click threshold leaves nothing selected', async () => {
+  setupPartitionDrawing();
+  run(`globalThis.__svg.children[0].fire('mousedown', { clientX: 1500, clientY: 0 });`);
+  app.fireWindow('mousemove', { clientX: 1560, clientY: 40 });
+  app.fireWindow('mouseup', { clientX: 1560, clientY: 40 }); // 65mm moved — a drag, not a click
+  assert.equal(run('return state.selectedPartition;'), null);
+  await settle();
+});
+
+await t("the floating editor shows the partition's own figures, near its centre", () => {
+  setupPartitionDrawing();
+  run('state.selectedPartition = { roomIndex: 0, partIndex: 0 };');
+  run('renderPartitionEditorOverlay(globalThis.__holder, null);');
+  const info = run(`
+    ${FIND_FIELD}
+    const panel = globalThis.__holder.children[globalThis.__holder.children.length - 1];
+    return {
+      isPanel: panel.className === 'partition-editor',
+      length: findField(panel, 'length').value,
+      thickness: findField(panel, 'thickness').value,
+      left: panel.style.left,
+      top: panel.style.top,
+    };
+  `);
+  assert.equal(info.isPanel, true);
+  assert.equal(info.length, 4575);
+  assert.equal(info.thickness, 100);
+  // the partition runs [1500,0]-[1500,4575]; centre (1500, 2287.5), and this
+  // stub drawing is 1mm : 1px, so the panel should sit right over it
+  assert.equal(info.left, '1500px');
+  assert.equal(info.top, '2287.5px');
+});
+
+await t(
+  'editing Length in the floating editor moves the same partition the sidebar would',
+  async () => {
+    setupPartitionDrawing();
+    run('state.selectedPartition = { roomIndex: 0, partIndex: 0 };');
+    run('renderPartitionEditorOverlay(globalThis.__holder, null);');
+    run(`
+      ${FIND_FIELD}
+      const panel = globalThis.__holder.children[globalThis.__holder.children.length - 1];
+      const lenInput = findField(panel, 'length');
+      lenInput.value = '3000';
+      lenInput.fire('input');
+    `);
+    const p = run('return state.rooms[0].partitions[0];') as { p1: number[]; p2: number[] };
+    const len = Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]);
+    assert.ok(Math.abs(len - 3000) < 1e-6, `expected 3000mm, drew ${len}mm`);
+    // partitionsList (the sidebar) builds its own row from partitionEditorFields
+    // over this exact same object — one mutation path, read back two ways
+    const sidebarLength = run(`
+      ${FIND_FIELD}
+      const rows = partitionsList(state.rooms[0]);
+      const input = findField(rows, 'length');
+      return input ? Number(input.value) : null;
+    `);
+    assert.equal(sidebarLength, 3000);
+    await settle(); // drain the refresh() the edit queued
+  },
+);
+
+await t('Delete on the floating editor removes the partition and closes it', async () => {
+  setupPartitionDrawing();
+  run('state.selectedPartition = { roomIndex: 0, partIndex: 0 };');
+  run('renderPartitionEditorOverlay(globalThis.__holder, null);');
+  run(`
+    const panel = globalThis.__holder.children[globalThis.__holder.children.length - 1];
+    const del = panel.children[0].children[1]; // [Partition N label, delete ×]
+    del.fire('click');
+  `);
+  assert.deepEqual(run('return { n: state.rooms[0].partitions.length, sel: state.selectedPartition };'), {
+    n: 0,
+    sel: null,
+  });
+  await settle();
+});
+
+await t('a click elsewhere on the drawing (not on a handle) deselects it', () => {
+  setupPartitionDrawing();
+  run('state.selectedPartition = { roomIndex: 0, partIndex: 0 };');
+  run('deselectPartitionOnOutsideClick(globalThis.__holder);');
+  run('globalThis.__holder.fire("click");');
+  assert.equal(run('return state.selectedPartition;'), null);
+});
+
+await t('Escape clears a selected partition, wherever the page has focus', () => {
+  setupPartitionDrawing();
+  run('state.selectedPartition = { roomIndex: 0, partIndex: 0 };');
+  app.fireWindow('keydown', { key: 'Escape' });
+  assert.equal(run('return state.selectedPartition;'), null);
+});
+
+await t('Escape with nothing selected does nothing (no stray refresh)', () => {
+  run('state.selectedPartition = null;');
+  app.fireWindow('keydown', { key: 'Escape' });
+  assert.equal(run('return state.selectedPartition;'), null);
+});
+
+await settle(); // leave no pending timer behind for the sections that follow
 
 type PostedJob = {
   rooms: Array<{ outline: { edges: Record<string, { door?: { hand?: string } }> } }>;
