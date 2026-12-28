@@ -210,6 +210,13 @@ const newRoom = (n = 1) => ({
    * room's own local coordinates, the same axes `geom(r).points` uses.
    */
   partitions: [],
+  /**
+   * Undo/redo for partition edits, scoped to this one room — plain arrays of
+   * `JSON.stringify(partitions)` snapshots, never read by `roomSpec` (see
+   * there) so nothing here can reach the posted job or the BOQ.
+   */
+  partitionUndo: [],
+  partitionRedo: [],
   edges: WALL_IDS.map(newEdge),
   /**
    * A corner panel at each of the four outside corners. Vertex v sits between
@@ -648,6 +655,10 @@ function addPartitionHandles(holder, cad, coordReadout) {
         down.stopPropagation();
         const anchor = svgPointAt(holder, down);
         if (!anchor) return;
+        // the drag's own mutations happen frame-by-frame in onMove, below —
+        // so the undo snapshot is taken here, before the first one, not on
+        // mouseup when the commit is already done
+        snapshotPartitions(room);
         const startP1 = [...p.p1];
         const startP2 = [...p.p2];
         const vertical = Math.abs(startP2[1] - startP1[1]) >= Math.abs(startP2[0] - startP1[0]);
@@ -713,6 +724,42 @@ function addPartitionHandles(holder, cad, coordReadout) {
 }
 
 /**
+ * Undo/redo for partition edits, scoped to one room — kept on the room
+ * object itself (`r.partitionUndo`/`r.partitionRedo`, see `newRoom`), never
+ * read by `roomSpec`, so none of this can reach the posted job or the BOQ.
+ * `snapshotPartitions` is called right before every committing mutation
+ * (add, delete, a field's change, Center, the start of a drag) with the
+ * state as it stood just before that change; a redo stack is cleared the
+ * moment a fresh edit happens after an undo, the usual rule. Deduping
+ * against the top of the stack keeps a click that changed nothing from
+ * padding the history with an identical entry.
+ */
+function snapshotPartitions(r) {
+  const snap = JSON.stringify(r.partitions);
+  r.partitionUndo = r.partitionUndo ?? [];
+  if (r.partitionUndo[r.partitionUndo.length - 1] !== snap) r.partitionUndo.push(snap);
+  r.partitionRedo = [];
+}
+
+/** Step one partition edit back. `false`, and nothing touched, if there is none. */
+function undoPartitions(r) {
+  if (!r?.partitionUndo?.length) return false;
+  r.partitionRedo = r.partitionRedo ?? [];
+  r.partitionRedo.push(JSON.stringify(r.partitions));
+  r.partitions = JSON.parse(r.partitionUndo.pop());
+  return true;
+}
+
+/** Step one undone partition edit forward again. `false` if there is none. */
+function redoPartitions(r) {
+  if (!r?.partitionRedo?.length) return false;
+  r.partitionUndo = r.partitionUndo ?? [];
+  r.partitionUndo.push(JSON.stringify(r.partitions));
+  r.partitions = JSON.parse(r.partitionRedo.pop());
+  return true;
+}
+
+/**
  * The partitions placed on this room — a freestanding wall per entry, typed
  * length and thickness, positioned by a click on the drawing. Nothing here
  * is derived off the outline the way a real wall is; each prints on the BOQ
@@ -748,6 +795,7 @@ function partitionsList(r) {
       title: 'remove this partition',
     });
     del.addEventListener('click', () => {
+      snapshotPartitions(r);
       r.partitions.splice(i, 1);
       renderForm();
       refresh();
@@ -760,6 +808,7 @@ function partitionsList(r) {
           'Length',
           len,
           (v) => {
+            snapshotPartitions(r);
             const n = Number(v) || 0;
             const [np1, np2] = partitionEnds(midOf(p), dirOf(p), n, box);
             p.p1 = np1;
@@ -772,6 +821,7 @@ function partitionsList(r) {
           'Thickness',
           p.thickness,
           (v) => {
+            snapshotPartitions(r);
             p.thickness = v;
             refresh();
           },
@@ -786,6 +836,7 @@ function partitionsList(r) {
           ['v', 'Vertical'],
         ],
         (v) => {
+          snapshotPartitions(r);
           setOrientation(p, v, box);
           renderForm();
           refresh();
@@ -798,6 +849,7 @@ function partitionsList(r) {
           text: 'Center in room',
         });
         centre.addEventListener('click', () => {
+          snapshotPartitions(r);
           const [p1, p2] = partitionEnds(roomCentre(box), dirOf(p), len, box);
           p.p1 = p1;
           p.p2 = p2;
@@ -830,6 +882,38 @@ function partitionsList(r) {
     refresh();
   });
 
+  // visible Undo/Redo for anyone without a keyboard (Ctrl+Z/Ctrl+Y do the
+  // same, scoped to this room — see the document-level keydown listener
+  // near the bottom of this file); disabled the moment there is nothing to
+  // step to, same as a browser's own menu items
+  const undoBtn = el('button', {
+    class: 'btn ghost',
+    type: 'button',
+    text: 'Undo',
+    title: 'Undo the last partition edit',
+    disabled: !r.partitionUndo?.length,
+  });
+  undoBtn.addEventListener('click', () => {
+    if (undoPartitions(r)) {
+      renderForm();
+      refresh();
+    }
+  });
+  const redoBtn = el('button', {
+    class: 'btn ghost',
+    type: 'button',
+    text: 'Redo',
+    title: 'Redo the last undone partition edit',
+    disabled: !r.partitionRedo?.length,
+  });
+  redoBtn.addEventListener('click', () => {
+    if (redoPartitions(r)) {
+      renderForm();
+      refresh();
+    }
+  });
+  const addRow = el('div', { class: 'row3' }, [add, undoBtn, redoBtn]);
+
   // the one just clicked, not yet added — Length and Thickness only call
   // `refresh()` (not `renderForm()`), exactly like every other typed box, so
   // the caret is never lost mid-keystroke
@@ -841,6 +925,7 @@ function partitionsList(r) {
       const len = Number(draft.length) || 0;
       const th = Number(draft.thickness) || 0;
       if (len > 0 && th > 0) {
+        snapshotPartitions(r);
         const [p1, p2] = partitionEnds(midOf(draft), dirOf(draft), len, box);
         r.partitions.push({ p1, p2, thickness: th });
       }
@@ -916,7 +1001,7 @@ function partitionsList(r) {
       : null,
     ...rows,
     draftBlock,
-    add,
+    addRow,
   ]);
 }
 
@@ -5295,6 +5380,31 @@ $('#catalogBtn').addEventListener('click', () => {
 for (const b of document.querySelectorAll('#fileMenu [data-file]')) {
   b.addEventListener('click', () => fileAction(b.getAttribute('data-file')));
 }
+
+/**
+ * Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) — undo/redo for partition edits, scoped
+ * to the active room's own history (see `snapshotPartitions`/`undoPartitions`
+ * /`redoPartitions`), never a page-wide undo. Skipped while the estimator is
+ * focused in any text input/select so it never fights the browser's own
+ * undo inside a box they are typing into, and a no-op (no error) when that
+ * room has no partition history yet.
+ */
+document.addEventListener('keydown', (e) => {
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (!(e.ctrlKey || e.metaKey)) return;
+  const key = e.key;
+  if (key !== 'z' && key !== 'Z' && key !== 'y' && key !== 'Y') return;
+  const r = state.rooms[state.active];
+  if (!r) return;
+  const redo = key === 'y' || key === 'Y' || ((key === 'z' || key === 'Z') && e.shiftKey);
+  const did = redo ? redoPartitions(r) : undoPartitions(r);
+  if (did) {
+    e.preventDefault();
+    renderForm();
+    refresh();
+  }
+});
 
 /** Pick lists come from core/rules.ts so the form and the engine agree. */
 async function boot() {

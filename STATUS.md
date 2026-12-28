@@ -6,6 +6,40 @@ file says what has actually happened and what is next.
 
 Last updated: 28 December 2026.
 
+## What landed on 28 December 2026 — partition undo/redo
+
+**Ctrl+Z/Ctrl+Y (or Ctrl+Shift+Z), plus Undo/Redo buttons, for partition
+edits** — the item flagged "up next" in the drag-handles entry below.
+
+- `web/app.js` — `snapshotPartitions(r)`/`undoPartitions(r)`/`redoPartitions(r)`:
+  a per-room undo/redo stack of `JSON.stringify(r.partitions)` snapshots, kept
+  on the room object itself (`r.partitionUndo`/`r.partitionRedo`, set up in
+  `newRoom`) and never read by `roomSpec` — nothing here reaches the posted
+  job or the BOQ. `snapshotPartitions` is called right before every
+  committing mutation: Add partition, delete (`×`), a Length/Thickness field's
+  change, the Direction select, Center in room, and the start of a drag
+  (`addPartitionHandles`'s mousedown, before the frame-by-frame mutation
+  begins — the drag itself never calls it again, since the whole drag is one
+  edit). A redo stack is cleared the moment a fresh edit happens after an
+  undo, the usual rule.
+- Two buttons, **Undo**/**Redo**, sit next to **+ Partition** in the
+  Partitions group (`.row3`), each disabled when that room has nothing to
+  step to. A document-level `keydown` listener does the same for Ctrl+Z/
+  Ctrl+Y, skipped whenever the estimator is focused in an input/textarea/
+  select so it never fights the browser's own undo inside a box they are
+  typing into — scoped to partitions on the active room only, not a
+  page-wide undo.
+- `core/verify/partition-undo.test.ts` (11 tests, registered in `package.json`'s
+  `test` chain): add-then-undo, undo-then-redo, a Length/Thickness/Direction/
+  Center/delete edit each undoable round-trip, a drag-style snapshot-then-
+  mutate pair, redo history clearing after a fresh edit, Ctrl+Z doing nothing
+  (no error) with empty history, and the keyboard shortcut being ignored
+  while focused in a text input. Checked end to end in a live `npm run dev`
+  browser too: added a partition, Undo removed it (button greyed out
+  correctly after), a real Ctrl+Y keypress brought it back.
+- `npm run check` still prints `ALL ROWS MATCH across 3 jobs` with the same 9
+  deviations — client-only, nothing here can move a BOQ figure.
+
 ## What landed on 28 December 2026 — drag handles on the drawing itself
 
 **The shop: edit a partition by dragging it on the canvas, like AutoCAD —
