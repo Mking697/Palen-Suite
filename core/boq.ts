@@ -18,6 +18,7 @@
  */
 
 import type { BoqBlock, BoqRow, JobSpec, Mm, RoomSpec, SkinPair } from './types.ts';
+import { partitionSegments } from './types.ts';
 import { layoutRoom, type RoomLayout } from './layout.ts';
 import {
   BUTT_JOINT_BLANK_ALLOWANCE,
@@ -291,13 +292,13 @@ export function buildRoomBlock(
       string,
       { len: Mm; th: Mm; qty: number; skin: Partial<SkinPair> | undefined }
     >();
-    for (const p of room.partitions) {
-      const len = Math.round(Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]));
-      if (len < 1 || p.thickness <= 0) continue; // still being placed/typed
-      const key = `${len}|${p.thickness}`;
+    for (const seg of room.partitions.flatMap(partitionSegments)) {
+      const len = Math.round(Math.hypot(seg.p2[0] - seg.p1[0], seg.p2[1] - seg.p1[1]));
+      if (len < 1 || seg.thickness <= 0) continue; // still being placed/typed
+      const key = `${len}|${seg.thickness}`;
       const hit = map.get(key);
       if (hit) hit.qty++;
-      else map.set(key, { len, th: p.thickness, qty: 1, skin: p.skin });
+      else map.set(key, { len, th: seg.thickness, qty: 1, skin: seg.skin });
     }
     for (const { len, th, qty, skin: pSkin } of [...map.values()].sort((a, b) => b.len - a.len)) {
       const skin = skinOf(pSkin, room);

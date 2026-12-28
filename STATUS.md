@@ -6,6 +6,76 @@ file says what has actually happened and what is next.
 
 Last updated: 28 December 2026.
 
+## What landed on 28 December 2026 — snap-to-grid and the bent (L-shape) partition
+
+**The shop confirmed both remaining items from the drag-handles entry: a real
+job needs an L-shaped partition, and a bend is a plain butt join — "simple
+butt-join... jaisa 2 alag seedhi partitions already touch kar sakti hain", no
+mitred corner panel.** That answer is what made the second half tractable:
+a bent partition is nothing more than a chain of independent straight runs,
+each priced, drawn and flashed exactly as a standalone partition already was.
+
+**Data model (`Partition.points: Pt[]` replaces `p1`/`p2`):**
+- `core/types.ts` — `Partition` now carries `points: Pt[]` (two or more
+  vertices) instead of `p1`/`p2`; `partitionSegments(p)` explodes the chain
+  into its straight runs (`points.length - 1` of them, each the same
+  `{p1,p2,thickness,skin}` shape every consumer already expected).
+- `core/boq.ts` — groups `room.partitions.flatMap(partitionSegments)` instead
+  of `room.partitions` directly, so each run of a bend prints its own
+  Outer/Inner row pair, grouped with any other run or straight partition of
+  the same length and thickness exactly as before.
+- `core/draw/roomplan.ts`, `core/draw/model3d.ts` — same swap: one pair of
+  plan lines, one 3D quad, per run.
+- `core/flashing.ts` — deliberately NOT swapped to segments: a bend's two
+  true free ends are the chain's own first and last point, not one pair per
+  run, so `validPartitions` now sums the whole chain's own path length
+  instead of one segment's, keeping the two-free-ends-per-partition rule
+  intact regardless of how many runs a chain has.
+- `core/verify/partition.test.ts` grew from 9 to 14 tests: a bent partition
+  prices each run as its own pair, opens no corner panel, flashes the same
+  as the equivalent straight partition with the same two free ends, and
+  draws one line-pair/3D-quad per run.
+
+**Client (`web/app.js`) — "+ Add bend", per-run fields, and snap:**
+- `partitionCardNodes` (replacing `partitionEditorFields`) builds one
+  Length/Direction row per run plus one shared Thickness, a "+ Add bend" /
+  "Remove last bend" pair, and Center-in-room — shared by the sidebar row
+  and the floating on-canvas editor, same as before.
+- `addBend`/`removeBend` append/drop a vertex; `setSegmentLength`/
+  `setSegmentOrientation` edit one run in place — run 0 of a plain two-point
+  partition keeps its original centre-fixed "extend from the middle"
+  behaviour exactly; any other run (or run 0 once a bend exists) instead
+  keeps its own start vertex fixed and rigidly carries every point after it,
+  so stretching one run of an L never changes the shape of the runs past it.
+- `addPartitionHandles` now puts handles only on a partition's two true free
+  ends (`points[0]`/the last point) plus one centre-of-bounding-box move
+  handle — a bend's own internal vertex is not draggable, only typed from its
+  own run's Length/Direction fields, a deliberately simpler scope than a
+  second drag interaction would have needed.
+- **Snap-to-grid, the other pending item:** every drag now locks onto a
+  "nice" value within 60mm — a move drag snaps the whole chain's own
+  bounding-box centre onto the room's exact centre (the same target "Center
+  in room" sets precisely); a stretch drag snaps the run's new length onto
+  the nearest multiple of the room's own panel module. Either way the result
+  is always rounded to the nearest 10mm, so a mouse's own pixel noise can
+  never leave a sub-millimetre figure in the field. Checked live: dragging an
+  end toward ~1190mm locked the run to exactly 1180mm (the room's module);
+  dragging the centre handle near the room's middle locked the whole L onto
+  it exactly.
+- `core/verify/web.test.ts` and `core/verify/partition-undo.test.ts` updated
+  throughout for the new `points` shape (`p1`/`p2` → `points[0]`/`points[1]`)
+  — both suites pass unchanged in count (90 and 11).
+- **Not done:** dragging an internal bend vertex directly (typed fields only,
+  see above) — a deliberate, smaller scope than the free-end/move handles
+  already built, not a gap found by accident.
+
+**Checked end to end in `npm run dev`:** placed a straight partition, clicked
+"+ Add bend" — the sidebar grew "Run 1"/"Run 2" fields, the drawing showed
+two separate `PARTITION` labels (`2000 x 100` and `1499 x 100` after the
+module snap below), and the BOQ printed two independent Outer/Inner row
+pairs with no corner panel between them. `npm run check` unaffected, same 9
+deviations.
+
 ## What landed on 28 December 2026 — a floating inline editor on the drawing
 
 **A plain click on a partition's own handle selects it and opens Length/

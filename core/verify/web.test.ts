@@ -717,7 +717,7 @@ const run = (code: string): any =>
  */
 const setupPartitionDrawing = () =>
   run(`
-    state.rooms[0].partitions = [{ p1: [1500, 0], p2: [1500, 4575], thickness: 100 }];
+    state.rooms[0].partitions = [{ points: [[1500, 0], [1500, 4575]], thickness: 100 }];
     state.selectedPartition = null;
     const holder = document.createElement('div');
     holder.className = 'draw-svg';
@@ -763,7 +763,7 @@ await t("the floating editor shows the partition's own figures, near its centre"
     const panel = globalThis.__holder.children[globalThis.__holder.children.length - 1];
     return {
       isPanel: panel.className === 'partition-editor',
-      length: findField(panel, 'length').value,
+      length: findField(panel, 'length-0').value,
       thickness: findField(panel, 'thickness').value,
       left: panel.style.left,
       top: panel.style.top,
@@ -787,19 +787,19 @@ await t(
     run(`
       ${FIND_FIELD}
       const panel = globalThis.__holder.children[globalThis.__holder.children.length - 1];
-      const lenInput = findField(panel, 'length');
+      const lenInput = findField(panel, 'length-0');
       lenInput.value = '3000';
       lenInput.fire('input');
     `);
-    const p = run('return state.rooms[0].partitions[0];') as { p1: number[]; p2: number[] };
-    const len = Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]);
+    const p = run('return state.rooms[0].partitions[0];') as { points: number[][] };
+    const len = Math.hypot(p.points[1][0] - p.points[0][0], p.points[1][1] - p.points[0][1]);
     assert.ok(Math.abs(len - 3000) < 1e-6, `expected 3000mm, drew ${len}mm`);
-    // partitionsList (the sidebar) builds its own row from partitionEditorFields
+    // partitionsList (the sidebar) builds its own row from partitionCardNodes
     // over this exact same object — one mutation path, read back two ways
     const sidebarLength = run(`
       ${FIND_FIELD}
       const rows = partitionsList(state.rooms[0]);
-      const input = findField(rows, 'length');
+      const input = findField(rows, 'length-0');
       return input ? Number(input.value) : null;
     `);
     assert.equal(sidebarLength, 3000);

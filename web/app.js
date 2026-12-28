@@ -527,7 +527,8 @@ function addCadOverlay(holder) {
   const vLine = crossLine();
   const hLine = crossLine();
 
-  const preview = document.createElementNS(SVG_NS, 'line');
+  const preview = document.createElementNS(SVG_NS, 'polyline');
+  preview.setAttribute('fill', 'none');
   preview.setAttribute('stroke', '#6a3fa0');
   preview.setAttribute('stroke-width', String(thin * 4));
   preview.setAttribute('stroke-dasharray', `${vb.width * 0.02},${vb.width * 0.01}`);
@@ -555,12 +556,9 @@ function addCadOverlay(holder) {
       vLine.style.display = '';
       hLine.style.display = '';
     },
-    /** draw the would-be partition — its centre and its full length */
-    showPreview(p1, p2, centre) {
-      preview.setAttribute('x1', p1[0]);
-      preview.setAttribute('y1', p1[1]);
-      preview.setAttribute('x2', p2[0]);
-      preview.setAttribute('y2', p2[1]);
+    /** draw the would-be partition — every vertex of its chain, and its centre */
+    showPreview(points, centre) {
+      preview.setAttribute('points', points.map((p) => `${p[0]},${p[1]}`).join(' '));
       preview.style.display = '';
       centreDot.setAttribute('cx', centre[0]);
       centreDot.setAttribute('cy', centre[1]);
@@ -589,14 +587,37 @@ function clampShift(v0, v1, delta, extent) {
 /** Minimum a partition is ever let shrink to while dragging an end — never zero. */
 const MIN_PARTITION_LEN = 100;
 
+/** Within this many mm of a "nice" value while dragging, lock onto it — AutoCAD-style OSNAP. */
+const SNAP_MM = 60;
+/** Always round a dragged mm value to the nearest 10 — sub-millimetre dragging noise helps nobody. */
+const snapRound = (v) => Math.round(v / 10) * 10;
+/** `v`, pulled onto `target` when within `SNAP_MM`, else just rounded to the nearest 10mm. */
+const snapTo = (v, target) => (Math.abs(v - target) <= SNAP_MM ? target : snapRound(v));
+
 /**
  * Drag handles on every partition already on the Wall Panel Layout — one at
- * each end (stretch that end, length changes) and one at the centre (slide
- * the whole wall, length and direction unchanged). Dragging is pure client
- * geometry against `cad`'s dashed preview line and `coordReadout`'s text, the
- * same two the placement click already uses — nothing is sent to the server
- * until the drag ends, when the room's own form fields and the BOQ catch up
- * in one `renderForm()` + `refresh()`.
+ * each true free end (`points[0]`/the last point: stretch that end, only its
+ * own run's length changes) and one at the centre (slide the whole chain,
+ * every run's own length and direction unchanged). A bend's own internal
+ * vertices are not draggable — only typed, from each run's own Length/
+ * Direction fields (`partitionCardNodes`) — stretching or rotating one run
+ * there already moves every point after it, which is enough to reshape a
+ * bent wall without a second, harder-to-get-right drag interaction.
+ *
+ * Both kinds of drag snap: a move locks the whole chain's own bounding-box
+ * centre onto the room's exact centre when the drag passes near it, the same
+ * target the "Center in room" button sets exactly; a stretch locks the run's
+ * own new length onto the nearest multiple of the room's panel module when
+ * close, since the factory already cuts to that grid. Either way the result
+ * is always rounded to the nearest 10mm, so a mouse's own pixel noise can
+ * never leave a sub-millimetre figure in the field.
+ *
+ * Dragging is pure client-side geometry against `cad`'s dashed preview line
+ * and `coordReadout`'s text, the same two the placement click already uses —
+ * nothing is posted to the server mid-drag. On mouseup the final `points`
+ * are written into `state.rooms[i].partitions[j]` and one `renderForm()` +
+ * `refresh()` picks it up everywhere (sidebar fields, BOQ, the real
+ * server-drawn lines).
  */
 function addPartitionHandles(holder, cad, coordReadout) {
   const svg = holder.querySelector('svg');
@@ -631,22 +652,29 @@ function addPartitionHandles(holder, cad, coordReadout) {
 
   state.rooms.forEach((room, roomIndex) => {
     const box = geom(room).box;
+    const module = Number(room.module) || 1180;
     (room.partitions ?? []).forEach((p, partIndex) => {
-      if (Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]) < 1 || p.thickness <= 0) return;
+      const totalLen = partitionSegs(p).reduce(
+        (s, seg) => s + Math.hypot(seg.p2[0] - seg.p1[0], seg.p2[1] - seg.p1[1]),
+        0,
+      );
+      if ((p.points?.length ?? 0) < 2 || totalLen < 1 || p.thickness <= 0) return;
 
-      const h1 = makeHandle('#6a3fa0', 'pointer', hr);
-      const h2 = makeHandle('#6a3fa0', 'pointer', hr);
-      const hMid = makeHandle('#2f6fd1', 'move', hr * 1.25);
+      const h1 = makeHandle('#6a3fa0', 'pointer', hr); // points[0]
+      const h2 = makeHandle('#6a3fa0', 'pointer', hr); // points[last]
+      const hMid = makeHandle('#2f6fd1', 'move', hr * 1.25); // whole chain
 
+      const toJob = (pt) => [pt[0] + room.x, pt[1] + room.y];
       const place = () => {
-        const j1 = [p.p1[0] + room.x, p.p1[1] + room.y];
-        const j2 = [p.p2[0] + room.x, p.p2[1] + room.y];
-        h1.setAttribute('cx', j1[0]);
-        h1.setAttribute('cy', j1[1]);
-        h2.setAttribute('cx', j2[0]);
-        h2.setAttribute('cy', j2[1]);
-        hMid.setAttribute('cx', (j1[0] + j2[0]) / 2);
-        hMid.setAttribute('cy', (j1[1] + j2[1]) / 2);
+        const jFirst = toJob(p.points[0]);
+        const jLast = toJob(p.points[p.points.length - 1]);
+        h1.setAttribute('cx', jFirst[0]);
+        h1.setAttribute('cy', jFirst[1]);
+        h2.setAttribute('cx', jLast[0]);
+        h2.setAttribute('cy', jLast[1]);
+        const jc = toJob(partitionCentre(p));
+        hMid.setAttribute('cx', jc[0]);
+        hMid.setAttribute('cy', jc[1]);
       };
       place();
 
@@ -663,9 +691,12 @@ function addPartitionHandles(holder, cad, coordReadout) {
         // opens the floating inline editor instead of counting as a drag
         const downX = down.clientX;
         const downY = down.clientY;
-        const startP1 = [...p.p1];
-        const startP2 = [...p.p2];
-        const vertical = Math.abs(startP2[1] - startP1[1]) >= Math.abs(startP2[0] - startP1[0]);
+        const startPts = p.points.map((pt) => [...pt]);
+        const movingIndex = kind === 'p1' ? 0 : startPts.length - 1;
+        const fixedIndex = kind === 'p1' ? 1 : startPts.length - 2;
+        const a = startPts[fixedIndex];
+        const b = startPts[movingIndex];
+        const vertical = kind === 'move' ? false : Math.abs(b[1] - a[1]) >= Math.abs(b[0] - a[0]);
         const axis = vertical ? 1 : 0;
 
         const onMove = (mv) => {
@@ -674,34 +705,51 @@ function addPartitionHandles(holder, cad, coordReadout) {
           const local = [pt[0] - room.x, pt[1] - room.y];
 
           if (kind === 'move') {
-            const dx = clampShift(startP1[0], startP2[0], local[0] - (anchor[0] - room.x), box.w);
-            const dy = clampShift(startP1[1], startP2[1], local[1] - (anchor[1] - room.y), box.l);
-            p.p1 = [startP1[0] + dx, startP1[1] + dy];
-            p.p2 = [startP2[0] + dx, startP2[1] + dy];
+            const xs = startPts.map((pp) => pp[0]);
+            const ys = startPts.map((pp) => pp[1]);
+            let dx = clampShift(Math.min(...xs), Math.max(...xs), local[0] - (anchor[0] - room.x), box.w);
+            let dy = clampShift(Math.min(...ys), Math.max(...ys), local[1] - (anchor[1] - room.y), box.l);
+            // snap the whole chain's own bounding-box centre onto the room's
+            // exact centre — the same target "Center in room" sets exactly
+            const cx0 = (Math.min(...xs) + Math.max(...xs)) / 2 + dx;
+            const cy0 = (Math.min(...ys) + Math.max(...ys)) / 2 + dy;
+            dx += snapTo(cx0, box.w / 2) - cx0;
+            dy += snapTo(cy0, box.l / 2) - cy0;
+            p.points = startPts.map((pp) => [snapRound(pp[0] + dx), snapRound(pp[1] + dy)]);
           } else {
-            // stretching one end: only its along-axis coordinate moves, held
-            // to the opposite end's own perpendicular so the wall stays a
-            // straight axis-aligned line, and to a minimum length so it can
-            // never be dragged through or past the fixed end
-            const fixed = kind === 'p1' ? startP2 : startP1;
+            // stretching one free end: only its along-axis coordinate moves,
+            // held to its own run's other end so the run stays a straight
+            // axis-aligned line, and to a minimum length so it can never be
+            // dragged through or past that end. The resulting length snaps
+            // onto the nearest panel-module multiple when close, else just
+            // the nearest 10mm, since a fabricator cuts to one or the other.
             const extent = axis === 1 ? box.l : box.w;
             let along = Math.max(0, Math.min(extent, local[axis]));
-            if (fixed[axis] >= along) along = Math.min(along, fixed[axis] - MIN_PARTITION_LEN);
-            else along = Math.max(along, fixed[axis] + MIN_PARTITION_LEN);
-            const moved = [...fixed];
-            moved[axis] = along;
-            if (kind === 'p1') p.p1 = moved;
-            else p.p2 = moved;
+            if (a[axis] >= along) along = Math.min(along, a[axis] - MIN_PARTITION_LEN);
+            else along = Math.max(along, a[axis] + MIN_PARTITION_LEN);
+            const sign = along >= a[axis] ? 1 : -1;
+            let len = Math.max(MIN_PARTITION_LEN, Math.abs(along - a[axis]));
+            const nearestModule = Math.round(len / module) * module;
+            len = Math.abs(nearestModule - len) <= SNAP_MM ? nearestModule : snapRound(len);
+            const moved = [...a];
+            moved[axis] = a[axis] + sign * len;
+            const newPts = startPts.map((pp) => [...pp]);
+            newPts[movingIndex] = moved;
+            p.points = newPts;
           }
 
           place();
-          const j1 = [p.p1[0] + room.x, p.p1[1] + room.y];
-          const j2 = [p.p2[0] + room.x, p.p2[1] + room.y];
-          cad?.showPreview(j1, j2, [(j1[0] + j2[0]) / 2, (j1[1] + j2[1]) / 2]);
-          const len = Math.round(Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]));
+          cad?.showPreview(
+            p.points.map(toJob),
+            toJob(partitionCentre(p)),
+          );
           if (coordReadout) {
+            const runLens = partitionSegs(p).map((seg) =>
+              Math.round(Math.hypot(seg.p2[0] - seg.p1[0], seg.p2[1] - seg.p1[1])),
+            );
+            const lenText = runLens.length > 1 ? runLens.join(' + ') + ' mm' : `${runLens[0]} mm`;
             coordReadout.textContent =
-              `${room.name} \u00b7 partition ${partIndex + 1}: ${len} mm \u00d7 ${p.thickness} mm`;
+              `${room.name} \u00b7 partition ${partIndex + 1}: ${lenText} \u00d7 ${p.thickness} mm`;
           }
         };
 
@@ -716,7 +764,7 @@ function addPartitionHandles(holder, cad, coordReadout) {
           const moved = Math.hypot((up?.clientX ?? downX) - downX, (up?.clientY ?? downY) - downY);
           if (moved < 5) state.selectedPartition = { roomIndex, partIndex };
           // the drag (or click) is over; the sidebar's own Length/Thickness/
-          // Direction fields and the BOQ both pick up the new p1/p2 from here
+          // Direction fields and the BOQ both pick up the new points from here
           renderForm();
           refresh();
         };
@@ -825,7 +873,7 @@ function renderPartitionEditorOverlay(holder, focusSave) {
     refresh();
   });
 
-  const { nodes, lengthInput, thicknessInput } = partitionEditorFields(p, box, room, {
+  const { nodes } = partitionCardNodes(p, box, room, {
     onEdit: refresh,
     onMove: () => {
       renderForm();
@@ -849,7 +897,7 @@ function renderPartitionEditorOverlay(holder, focusSave) {
   activePartitionPanel = panel;
 
   if (focusSave) {
-    const toFocus = focusSave.which === 'thickness' ? thicknessInput : lengthInput;
+    const toFocus = panel.querySelector(`[data-field="${focusSave.which}"]`);
     if (toFocus) {
       toFocus.focus();
       if (focusSave.start != null) {
@@ -862,14 +910,14 @@ function renderPartitionEditorOverlay(holder, focusSave) {
     }
   }
 
-  // the partition's own centre, in job-space mm — the inverse of svgPointAt:
-  // project it through the SVG's viewBox back to a CSS pixel position inside
-  // `holder`, which is where `position: absolute` resolves against (see
-  // `.partition-editor` / `.draw-svg` in styles.css)
+  // the partition's own bounding-box centre, in job-space mm — the inverse of
+  // svgPointAt: project it through the SVG's viewBox back to a CSS pixel
+  // position inside `holder`, which is where `position: absolute` resolves
+  // against (see `.partition-editor` / `.draw-svg` in styles.css)
   const svgRect = svg.getBoundingClientRect();
   const holderRect = holder.getBoundingClientRect();
   if (!svgRect.width || !svgRect.height) return; // not laid out yet
-  const mid = midOf(p);
+  const mid = partitionCentre(p);
   const jobX = mid[0] + room.x;
   const jobY = mid[1] + room.y;
   const left =
@@ -906,38 +954,159 @@ function setOrientation(p, v, box) {
 }
 
 /**
- * Length, Thickness, Direction and Center-in-room for one partition — the
- * same mutation code `partitionsList`'s own sidebar row and the floating
- * on-canvas editor (`renderPartitionEditorOverlay`) both build from, so the
- * two can never drift apart. Length/Thickness only ever call `onEdit()`
- * (never `renderForm()`), exactly like every other typed dimension — losing
- * that would reintroduce the caret-loss bug `CLAUDE.md` documents. Direction
- * and Center can move the whole partition, so they call `onMove()` instead,
- * which the caller may also use to re-run `renderForm()`.
- *
- * Returns `{ nodes, lengthInput, thicknessInput }` — `nodes` is what to put
- * on screen, and the two inputs are handed back so a caller that itself gets
- * rebuilt (the floating panel, wiped by every `render()`) can restore focus
- * and the caret across that rebuild without reaching for `querySelector`.
+ * The segments of a committed partition as {p1,p2} pairs — one per straight
+ * run, same shape `dirOf`/length math already expects. A plain two-point
+ * partition has exactly the one it always had.
  */
-function partitionEditorFields(p, box, r, { onEdit, onMove }) {
-  const len = Math.round(Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]));
+const partitionSegs = (p) => {
+  const segs = [];
+  for (let i = 0; i < p.points.length - 1; i++) segs.push({ p1: p.points[i], p2: p.points[i + 1] });
+  return segs;
+};
 
-  const lengthField = field(
-    'Length',
-    len,
-    (v) => {
-      snapshotPartitions(r);
-      const n = Number(v) || 0;
-      const [np1, np2] = partitionEnds(midOf(p), dirOf(p), n, box);
-      p.p1 = np1;
-      p.p2 = np2;
-      onEdit();
-    },
-    { unit: 'mm' },
+/** `true` once a partition has at least one real straight run (a draft or a zero-length chain does not). */
+function partitionHasLength(p) {
+  if (!p.points || p.points.length < 2) return false;
+  return partitionSegs(p).some(
+    (seg) => Math.hypot(seg.p2[0] - seg.p1[0], seg.p2[1] - seg.p1[1]) >= 1,
   );
-  const lengthInput = lengthField.children[lengthField.children.length - 1];
-  if (lengthInput) lengthInput.dataset.field = 'length';
+}
+
+/** The whole chain's own bounding-box centre, in the room's local coordinates. */
+const partitionCentre = (p) => {
+  const xs = p.points.map((pt) => pt[0]);
+  const ys = p.points.map((pt) => pt[1]);
+  return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+};
+
+/**
+ * Append a new straight run to a partition, continuing from its last point —
+ * "+ Add bend". A bend is a plain butt join with no corner piece of its own
+ * (the shop, 28 December 2026 — see `Partition` in core/types.ts: "simple
+ * butt-join... jaisa 2 alag seedhi partitions already touch kar sakti hain"),
+ * so this is nothing more than appending a vertex. Defaults to perpendicular
+ * off the previous run (a natural L turn) and that run's own length,
+ * clamped into the room; both are just a starting point, retyped afterwards
+ * from the new run's own Length/Direction fields.
+ */
+function addBend(p, box) {
+  const last = p.points[p.points.length - 1];
+  const prev = p.points[p.points.length - 2];
+  const prevDir = dirOf({ p1: prev, p2: last });
+  const perpDir = [-prevDir[1], prevDir[0]];
+  const prevLen = Math.hypot(last[0] - prev[0], last[1] - prev[1]);
+  const len = Math.max(MIN_PARTITION_LEN, Math.min(prevLen || 1000, Math.max(box.w, box.l)));
+  const raw = [last[0] + perpDir[0] * len, last[1] + perpDir[1] * len];
+  const next = [Math.max(0, Math.min(box.w, raw[0])), Math.max(0, Math.min(box.l, raw[1]))];
+  p.points = [...p.points, next];
+}
+
+/** Drop the most recently added bend — a partition always keeps at least 2 points. */
+function removeBend(p) {
+  if (p.points.length > 2) p.points = p.points.slice(0, -1);
+}
+
+/**
+ * Change one straight run's own length. Run 0 of a plain two-point partition
+ * keeps exactly the behaviour it always had — extend symmetrically from its
+ * own centre (`partitionEnds`), the same "Length" field every partition has
+ * shown since the click-to-place feature shipped. A later run (or run 0 of a
+ * bent chain) instead keeps its own start vertex (`points[i]`, shared with
+ * the previous run) fixed and moves its own end vertex — and rigidly carries
+ * every point after it along by the same shift, so nothing downstream
+ * changes shape, only position — the ordinary way to stretch one piece of a
+ * polyline without tearing it apart at the bend.
+ */
+function setSegmentLength(p, i, newLen, box) {
+  const pts = p.points;
+  if (pts.length === 2 && i === 0) {
+    const dir = dirOf({ p1: pts[0], p2: pts[1] });
+    const [np1, np2] = partitionEnds(midOf({ p1: pts[0], p2: pts[1] }), dir, newLen, box);
+    p.points = [np1, np2];
+    return;
+  }
+  const a = pts[i];
+  const b = pts[i + 1];
+  const dir = dirOf({ p1: a, p2: b });
+  const len = Math.max(MIN_PARTITION_LEN, newLen);
+  const newB = [a[0] + dir[0] * len, a[1] + dir[1] * len];
+  const delta = [newB[0] - b[0], newB[1] - b[1]];
+  p.points = pts.map((pt, idx) => (idx <= i ? pt : [pt[0] + delta[0], pt[1] + delta[1]]));
+}
+
+/** Turn one straight run Horizontal/Vertical — the same fixed-start, carry-the-rest rule as `setSegmentLength`. */
+function setSegmentOrientation(p, i, v, box) {
+  const pts = p.points;
+  const a = pts[i];
+  const b = pts[i + 1];
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const dir = v === 'v' ? [0, 1] : [1, 0];
+  if (pts.length === 2 && i === 0) {
+    const [np1, np2] = partitionEnds(midOf({ p1: a, p2: b }), dir, len, box);
+    p.points = [np1, np2];
+    return;
+  }
+  const newB = [a[0] + dir[0] * len, a[1] + dir[1] * len];
+  const delta = [newB[0] - b[0], newB[1] - b[1]];
+  p.points = pts.map((pt, idx) => (idx <= i ? pt : [pt[0] + delta[0], pt[1] + delta[1]]));
+}
+
+/** Slide the whole chain so its bounding-box centre sits on the room's own. */
+function centerPartitionInRoom(p, box) {
+  const [cx, cy] = partitionCentre(p);
+  const dx = box.w / 2 - cx;
+  const dy = box.l / 2 - cy;
+  p.points = p.points.map((pt) => [pt[0] + dx, pt[1] + dy]);
+}
+
+/**
+ * Length/Direction per straight run, one shared Thickness, Add/Remove bend
+ * and Center-in-room for one partition — the same mutation code
+ * `partitionsList`'s own sidebar row and the floating on-canvas editor
+ * (`renderPartitionEditorOverlay`) both build from, so the two can never
+ * drift apart. Length/Direction only ever call `onEdit()` (never
+ * `renderForm()`), exactly like every other typed dimension — losing that
+ * would reintroduce the caret-loss bug `CLAUDE.md` documents; Direction, Add
+ * bend, Remove bend and Center can all change the number of points or the
+ * whole shape, so they call `onMove()` instead, which the caller may also
+ * use to re-run `renderForm()`. Each input carries a stable
+ * `dataset.field` (`length-0`, `length-1`, ..., `thickness`) so a caller that
+ * itself gets rebuilt (the floating panel, wiped by every `render()`) can
+ * find the one that had focus again with a plain `querySelector` rather than
+ * this function having to hand back explicit references.
+ */
+function partitionCardNodes(p, box, r, { onEdit, onMove }) {
+  const segRows = partitionSegs(p).map((seg, i) => {
+    const len = Math.round(Math.hypot(seg.p2[0] - seg.p1[0], seg.p2[1] - seg.p1[1]));
+    const bent = p.points.length > 2;
+    const lengthField = field(
+      bent ? `Run ${i + 1} length` : 'Length',
+      len,
+      (v) => {
+        snapshotPartitions(r);
+        setSegmentLength(p, i, Number(v) || 0, box);
+        onEdit();
+      },
+      { unit: 'mm' },
+    );
+    const lengthInput = lengthField.children[lengthField.children.length - 1];
+    if (lengthInput) lengthInput.dataset.field = `length-${i}`;
+
+    const direction = select(
+      bent ? `Run ${i + 1} direction` : 'Direction',
+      orientationOf(seg),
+      [
+        ['h', 'Horizontal'],
+        ['v', 'Vertical'],
+      ],
+      (v) => {
+        snapshotPartitions(r);
+        setSegmentOrientation(p, i, v, box);
+        onMove();
+      },
+    );
+    return el('div', { class: 'row2' }, [lengthField, direction]);
+  });
 
   const thicknessField = field(
     'Thickness',
@@ -952,34 +1121,38 @@ function partitionEditorFields(p, box, r, { onEdit, onMove }) {
   const thicknessInput = thicknessField.children[thicknessField.children.length - 1];
   if (thicknessInput) thicknessInput.dataset.field = 'thickness';
 
-  const direction = select(
-    'Direction',
-    orientationOf(p),
-    [
-      ['h', 'Horizontal'],
-      ['v', 'Vertical'],
-    ],
-    (v) => {
-      snapshotPartitions(r);
-      setOrientation(p, v, box);
-      onMove();
-    },
-  );
+  const bendBtn = el('button', { class: 'btn ghost', type: 'button', text: '+ Add bend' });
+  bendBtn.addEventListener('click', () => {
+    snapshotPartitions(r);
+    addBend(p, box);
+    onMove();
+  });
+  const unbendBtn = el('button', {
+    class: 'btn ghost',
+    type: 'button',
+    text: 'Remove last bend',
+    disabled: p.points.length <= 2,
+  });
+  unbendBtn.addEventListener('click', () => {
+    snapshotPartitions(r);
+    removeBend(p);
+    onMove();
+  });
 
   const centre = el('button', { class: 'btn ghost', type: 'button', text: 'Center in room' });
   centre.addEventListener('click', () => {
     snapshotPartitions(r);
-    const curLen = Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]);
-    const [p1, p2] = partitionEnds(roomCentre(box), dirOf(p), curLen, box);
-    p.p1 = p1;
-    p.p2 = p2;
+    centerPartitionInRoom(p, box);
     onMove();
   });
 
   return {
-    nodes: [el('div', { class: 'row2' }, [lengthField, thicknessField]), direction, centre],
-    lengthInput,
-    thicknessInput,
+    nodes: [
+      ...segRows,
+      thicknessField,
+      el('div', { class: 'row2' }, [bendBtn, unbendBtn]),
+      centre,
+    ],
   };
 }
 
@@ -999,7 +1172,7 @@ function partitionsList(r) {
       refresh();
     });
 
-    const { nodes } = partitionEditorFields(p, box, r, {
+    const { nodes } = partitionCardNodes(p, box, r, {
       onEdit: refresh,
       onMove: () => {
         renderForm();
@@ -1080,7 +1253,7 @@ function partitionsList(r) {
       if (len > 0 && th > 0) {
         snapshotPartitions(r);
         const [p1, p2] = partitionEnds(midOf(draft), dirOf(draft), len, box);
-        r.partitions.push({ p1, p2, thickness: th });
+        r.partitions.push({ points: [p1, p2], thickness: th });
       }
       state.partitionDraft = null;
       renderForm();
@@ -1523,11 +1696,11 @@ function roomSpec(r) {
     ...(r.labels ? { labels: r.labels } : {}),
     ...(r.boqGroup ? { boqGroup: r.boqGroup } : {}),
     // a partition still being typed (no length yet) is not sent
-    ...(r.partitions?.some((p) => +p.thickness > 0 && (p.p1[0] !== p.p2[0] || p.p1[1] !== p.p2[1]))
+    ...(r.partitions?.some((p) => +p.thickness > 0 && partitionHasLength(p))
       ? {
           partitions: r.partitions
-            .filter((p) => +p.thickness > 0 && (p.p1[0] !== p.p2[0] || p.p1[1] !== p.p2[1]))
-            .map((p) => ({ p1: p.p1, p2: p.p2, thickness: +p.thickness })),
+            .filter((p) => +p.thickness > 0 && partitionHasLength(p))
+            .map((p) => ({ points: p.points, thickness: +p.thickness })),
         }
       : {}),
   };
@@ -3124,8 +3297,10 @@ async function render() {
               `  \u00b7  ${placingRoom.name}: ${Math.round(local[0])}, ${Math.round(local[1])} \u2014 ` +
               `${orient}, ${Math.round(defLen)} mm`;
             cad?.showPreview(
-              [lp1[0] + placingRoom.x, lp1[1] + placingRoom.y],
-              [lp2[0] + placingRoom.x, lp2[1] + placingRoom.y],
+              [
+                [lp1[0] + placingRoom.x, lp1[1] + placingRoom.y],
+                [lp2[0] + placingRoom.x, lp2[1] + placingRoom.y],
+              ],
               pt,
             );
             showedPreview = true;

@@ -125,12 +125,19 @@ export function junctions(room: RoomSpec): { butts: number; opens: number } {
 /**
  * Partitions in `RoomSpec.partitions` that have actually been given a real
  * length and thickness — the same filter `boq.ts` applies, so a row still
- * being typed neither prices nor flashes.
+ * being typed neither prices nor flashes. A bend does not add free ends:
+ * the two that matter are the chain's own first and last point, so the
+ * length checked is the whole path's, not any one segment's.
  */
 function validPartitions(room: RoomSpec) {
-  return (room.partitions ?? []).filter(
-    (p) => Math.hypot(p.p2[0] - p.p1[0], p.p2[1] - p.p1[1]) >= 1 && p.thickness > 0,
-  );
+  return (room.partitions ?? []).filter((p) => {
+    if ((p.points?.length ?? 0) < 2 || p.thickness <= 0) return false;
+    let len = 0;
+    for (let i = 0; i < p.points.length - 1; i++) {
+      len += Math.hypot(p.points[i + 1][0] - p.points[i][0], p.points[i + 1][1] - p.points[i][1]);
+    }
+    return len >= 1;
+  });
 }
 
 export function roomFlashing(room: RoomSpec): RoomFlashing {

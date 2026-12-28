@@ -177,15 +177,42 @@ export interface DoorSpec {
  * This is deliberately not the same thing as `EdgeOverride.shared` (two
  * rooms sharing a wall, which turns corners at an L/U join) — the shop,
  * 28 December 2026: a partition here is one straight wall inside one room.
+ *
+ * `points` is a chain of two or more vertices — two for a straight wall, more
+ * for one that bends. A bend is deliberately a plain butt join with no
+ * corner/mitre piece of its own, the same as two separate straight
+ * partitions that happen to touch (the shop, 28 December 2026: "simple
+ * butt-join... jaisa 2 alag seedhi partitions already touch kar sakti hain"
+ * — no shop decision exists for a mitred corner, so none is built). Every
+ * consumer — `boq.ts`, `core/draw/roomplan.ts`, `core/draw/model3d.ts` — walks
+ * `partitionSegments(p)` and prices/draws each straight run exactly as it
+ * would a standalone two-point partition; only `flashing.ts` treats the whole
+ * chain as one partition, since its two true free ends are the first and
+ * last point, not every segment's.
  */
 export interface Partition {
   id?: string;
-  /** the two ends, in the room's own local coordinates — same axes as `outline.points` */
-  p1: Pt;
-  p2: Pt;
+  /** two or more vertices, in the room's own local coordinates — same axes as `outline.points` */
+  points: Pt[];
   thickness: Mm;
   /** skins on its two faces; each falls back to the room's own */
   skin?: Partial<SkinPair>;
+}
+
+/**
+ * Explode a partition's vertex chain into its straight runs — `points.length
+ * - 1` of them for a chain of `points.length` vertices, each carrying the
+ * partition's own thickness and skin. A plain two-point partition explodes
+ * to exactly the one segment it already was.
+ */
+export function partitionSegments(
+  p: Partition,
+): Array<{ p1: Pt; p2: Pt; thickness: Mm; skin?: Partial<SkinPair> }> {
+  const segs: Array<{ p1: Pt; p2: Pt; thickness: Mm; skin?: Partial<SkinPair> }> = [];
+  for (let i = 0; i < p.points.length - 1; i++) {
+    segs.push({ p1: p.points[i], p2: p.points[i + 1], thickness: p.thickness, skin: p.skin });
+  }
+  return segs;
 }
 
 export interface WallSpec {

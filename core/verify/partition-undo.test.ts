@@ -386,7 +386,7 @@ function seedOnePartition() {
   runInContext(
     `(() => {
       const r = state.rooms[state.active];
-      r.partitions = [{ p1: [500, 0], p2: [2500, 0], thickness: 100 }];
+      r.partitions = [{ points: [[500, 0], [2500, 0]], thickness: 100 }];
       r.partitionUndo = [];
       r.partitionRedo = [];
     })()`,
@@ -455,8 +455,8 @@ await t('undo-then-redo restores the partition', async () => {
 
   const after = activeRoom();
   assert.equal(after.partitions.length, 1, 'redo did not bring the partition back');
-  assert.deepEqual(snap(after.partitions[0].p1), [500, 0]);
-  assert.deepEqual(snap(after.partitions[0].p2), [2500, 0]);
+  assert.deepEqual(snap(after.partitions[0].points[0]), [500, 0]);
+  assert.deepEqual(snap(after.partitions[0].points[1]), [2500, 0]);
   assert.equal(after.partitions[0].thickness, 100);
 });
 
@@ -471,18 +471,22 @@ await t('a Length field edit is undoable, and flips p1/p2 back and forth', () =>
   lenInput!.fire('input');
 
   const edited = snap(activeRoom().partitions[0]);
-  assert.notEqual(edited.p2[0] - edited.p1[0], before.p2[0] - before.p1[0], 'the length did not change');
+  assert.notEqual(
+    edited.points[1][0] - edited.points[0][0],
+    before.points[1][0] - before.points[0][0],
+    'the length did not change',
+  );
   assert.equal(activeRoom().partitionUndo.length, 1, 'the field edit did not snapshot undo history');
 
   assert.ok(runInContext('undoPartitions(state.rooms[state.active])', ctx), 'undo reported nothing to do');
   const reverted = snap(activeRoom().partitions[0]);
-  assert.deepEqual(reverted.p1, before.p1, 'p1 did not come back');
-  assert.deepEqual(reverted.p2, before.p2, 'p2 did not come back');
+  assert.deepEqual(reverted.points[0], before.points[0], 'p1 did not come back');
+  assert.deepEqual(reverted.points[1], before.points[1], 'p2 did not come back');
 
   assert.ok(runInContext('redoPartitions(state.rooms[state.active])', ctx), 'redo reported nothing to do');
   const redone = snap(activeRoom().partitions[0]);
-  assert.deepEqual(redone.p1, edited.p1);
-  assert.deepEqual(redone.p2, edited.p2);
+  assert.deepEqual(redone.points[0], edited.points[0]);
+  assert.deepEqual(redone.points[1], edited.points[1]);
 });
 
 await t('a Thickness and a Direction edit are both undoable', () => {
@@ -505,10 +509,10 @@ await t('a Thickness and a Direction edit are both undoable', () => {
   dirSelect!.value = 'v';
   dirSelect!.fire('change');
   const afterDir = snap(r0().partitions[0]);
-  assert.notDeepEqual(afterDir.p1, beforeDir.p1, 'direction toggle did not change the ends');
+  assert.notDeepEqual(afterDir.points[0], beforeDir.points[0], 'direction toggle did not change the ends');
   assert.ok(undoLast(), 'undo of the direction edit did nothing');
-  assert.deepEqual(snap(r0().partitions[0].p1), beforeDir.p1, 'direction did not come back');
-  assert.deepEqual(snap(r0().partitions[0].p2), beforeDir.p2);
+  assert.deepEqual(snap(r0().partitions[0].points[0]), beforeDir.points[0], 'direction did not come back');
+  assert.deepEqual(snap(r0().partitions[0].points[1]), beforeDir.points[1]);
 });
 
 function undoLast(): boolean {
@@ -519,7 +523,7 @@ await t('"Center in room" is undoable', () => {
   seedOnePartition();
   // move it off-centre first, directly, so Center has something to do
   runInContext(
-    `(() => { const p = state.rooms[state.active].partitions[0]; p.p1 = [0, 0]; p.p2 = [500, 0]; })()`,
+    `(() => { const p = state.rooms[state.active].partitions[0]; p.points = [[0, 0], [500, 0]]; })()`,
     ctx,
   );
   const before = snap(activeRoom().partitions[0]);
@@ -528,10 +532,10 @@ await t('"Center in room" is undoable', () => {
   assert.ok(centreBtn, 'no "Center in room" button');
   centreBtn!.fire('click');
   const centred = snap(activeRoom().partitions[0]);
-  assert.notDeepEqual(centred.p1, before.p1, 'centring did not move it');
+  assert.notDeepEqual(centred.points[0], before.points[0], 'centring did not move it');
   assert.ok(undoLast(), 'undo of the centre edit did nothing');
-  assert.deepEqual(snap(activeRoom().partitions[0].p1), before.p1);
-  assert.deepEqual(snap(activeRoom().partitions[0].p2), before.p2);
+  assert.deepEqual(snap(activeRoom().partitions[0].points[0]), before.points[0]);
+  assert.deepEqual(snap(activeRoom().partitions[0].points[1]), before.points[1]);
 });
 
 await t('deleting a partition is undoable', () => {
@@ -569,7 +573,7 @@ await t('redo history clears after a new edit following an undo', () => {
 await t('a drag-style mutation (snapshot at mousedown, mutate, commit) is undoable too', () => {
   // `addPartitionHandles`'s own mousedown handler calls exactly this pair —
   // snapshot before the frame-by-frame mutation starts, then the drag just
-  // writes p1/p2 directly until mouseup. Exercised directly here because
+  // writes points directly until mouseup. Exercised directly here because
   // simulating the Wall Panel Layout's own <svg> geometry is its own,
   // already-covered feature (see STATUS.md, "drag handles on the drawing").
   seedOnePartition();
@@ -579,16 +583,15 @@ await t('a drag-style mutation (snapshot at mousedown, mutate, commit) is undoab
       const r = state.rooms[state.active];
       snapshotPartitions(r); // what startDrag's mousedown does, before any move
       const p = r.partitions[0];
-      p.p1 = [100, 50];
-      p.p2 = [1900, 50];
+      p.points = [[100, 50], [1900, 50]];
     })()`,
     ctx,
   );
   const dragged = snap(activeRoom().partitions[0]);
-  assert.notDeepEqual(dragged.p1, before.p1);
+  assert.notDeepEqual(dragged.points[0], before.points[0]);
   assert.ok(undoLast(), 'undo of the drag-style edit did nothing');
-  assert.deepEqual(snap(activeRoom().partitions[0].p1), before.p1);
-  assert.deepEqual(snap(activeRoom().partitions[0].p2), before.p2);
+  assert.deepEqual(snap(activeRoom().partitions[0].points[0]), before.points[0]);
+  assert.deepEqual(snap(activeRoom().partitions[0].points[1]), before.points[1]);
 });
 
 await t('Ctrl+Z/Ctrl+Y are ignored while focused in a text input', () => {

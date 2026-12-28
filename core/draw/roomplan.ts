@@ -7,6 +7,7 @@
  */
 
 import type { DoorSpec, Mm, Pt, RoomSpec } from '../types.ts';
+import { partitionSegments } from '../types.ts';
 import { layoutRoom } from '../layout.ts';
 import { compileWalls } from '../plan.ts';
 import { doorLabel } from '../rules.ts';
@@ -262,30 +263,34 @@ export function roomPlan(room: RoomSpec, origin: Pt = [0, 0]): Drawing {
   }
 
   // internal partitions — freestanding walls placed by hand, drawn as a
-  // thickness-wide pair of parallel lines through the two stated ends, with
-  // their own length dimension. Never part of the outline, so none of the
-  // corner/butt machinery above applies to them.
+  // thickness-wide pair of parallel lines through each straight run. A bend
+  // is two (or more) runs sharing a vertex with no corner piece of its own
+  // (the shop, 28 December 2026 — see `Partition` in types.ts), so each
+  // segment is drawn exactly as a standalone partition would be. Never part
+  // of the outline, so none of the corner/butt machinery above applies.
   for (const part of room.partitions ?? []) {
-    const p1: Pt = [part.p1[0] + origin[0], part.p1[1] + origin[1]];
-    const p2: Pt = [part.p2[0] + origin[0], part.p2[1] + origin[1]];
-    const u = dir(p1, p2);
-    const n: Pt = [-u[1], u[0]]; // perpendicular, either side — a partition has no "inward"
-    const half = part.thickness / 2;
-    for (const side of [-1, 1]) {
-      const a = add(p1, scale(n, half * side));
-      const b = add(p2, scale(n, half * side));
-      d.lines.push({ x1: a[0], y1: a[1], x2: b[0], y2: b[1], layer: 'WALL' });
+    for (const seg of partitionSegments(part)) {
+      const p1: Pt = [seg.p1[0] + origin[0], seg.p1[1] + origin[1]];
+      const p2: Pt = [seg.p2[0] + origin[0], seg.p2[1] + origin[1]];
+      const u = dir(p1, p2);
+      const n: Pt = [-u[1], u[0]]; // perpendicular, either side — a partition has no "inward"
+      const half = seg.thickness / 2;
+      for (const side of [-1, 1]) {
+        const a = add(p1, scale(n, half * side));
+        const b = add(p2, scale(n, half * side));
+        d.lines.push({ x1: a[0], y1: a[1], x2: b[0], y2: b[1], layer: 'WALL' });
+      }
+      const len = Math.round(length([p2[0] - p1[0], p2[1] - p1[1]]));
+      const mid: Pt = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
+      d.notes.push({
+        x: mid[0] + n[0] * (half + tick * 0.6),
+        y: mid[1] + n[1] * (half + tick * 0.6),
+        text: `${len} x ${seg.thickness} PARTITION`,
+        rot: Math.abs(u[1]) > Math.abs(u[0]) ? 90 : 0,
+        layer: 'TEXT',
+        scale: 0.75,
+      });
     }
-    const len = Math.round(length([p2[0] - p1[0], p2[1] - p1[1]]));
-    const mid: Pt = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
-    d.notes.push({
-      x: mid[0] + n[0] * (half + tick * 0.6),
-      y: mid[1] + n[1] * (half + tick * 0.6),
-      text: `${len} x ${part.thickness} PARTITION`,
-      rot: Math.abs(u[1]) > Math.abs(u[0]) ? 90 : 0,
-      layer: 'TEXT',
-      scale: 0.75,
-    });
   }
 
   return d;

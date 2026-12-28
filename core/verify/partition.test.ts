@@ -44,7 +44,7 @@ const baseRoom = (): RoomSpec => ({
 t('a straight horizontal partition prints Outer and Inner rows, blank +40', () => {
   const room: RoomSpec = {
     ...baseRoom(),
-    partitions: [{ p1: [500, 2000], p2: [2500, 2000], thickness: 100 }],
+    partitions: [{ points: [[500, 2000], [2500, 2000]], thickness: 100 }],
   };
   const block = buildRoomBlock(room, 40);
   const outer = block.rows.find((r) => r.desc === 'Partition Wall (Outer)');
@@ -65,7 +65,7 @@ t('the inner skin runs the full height when the L cut is off', () => {
   const room: RoomSpec = {
     ...baseRoom(),
     lCut: false,
-    partitions: [{ p1: [0, 1000], p2: [1000, 1000], thickness: 60 }],
+    partitions: [{ points: [[0, 1000], [1000, 1000]], thickness: 60 }],
   };
   const block = buildRoomBlock(room, 40);
   const inner = block.rows.find((r) => r.desc === 'Partition Wall (Inner)');
@@ -76,8 +76,8 @@ t('two partitions of the same length and thickness tally into one row, qty 2', (
   const room: RoomSpec = {
     ...baseRoom(),
     partitions: [
-      { p1: [0, 500], p2: [1500, 500], thickness: 100 },
-      { p1: [0, 3000], p2: [1500, 3000], thickness: 100 },
+      { points: [[0, 500], [1500, 500]], thickness: 100 },
+      { points: [[0, 3000], [1500, 3000]], thickness: 100 },
     ],
   };
   const block = buildRoomBlock(room, 40);
@@ -90,8 +90,8 @@ t('a partition still being typed — zero length or zero thickness — is not pr
   const room: RoomSpec = {
     ...baseRoom(),
     partitions: [
-      { p1: [500, 500], p2: [500, 500], thickness: 100 }, // no length yet
-      { p1: [0, 0], p2: [1000, 0], thickness: 0 }, // no thickness yet
+      { points: [[500, 500], [500, 500]], thickness: 100 }, // no length yet
+      { points: [[0, 0], [1000, 0]], thickness: 0 }, // no thickness yet
     ],
   };
   const block = buildRoomBlock(room, 40);
@@ -101,7 +101,7 @@ t('a partition still being typed — zero length or zero thickness — is not pr
 t('a partition never opens a corner panel or moves the floor/ceiling', () => {
   const withPartition: RoomSpec = {
     ...baseRoom(),
-    partitions: [{ p1: [500, 500], p2: [2500, 500], thickness: 100 }],
+    partitions: [{ points: [[500, 500], [2500, 500]], thickness: 100 }],
   };
   const without: RoomSpec = baseRoom();
   const a = buildRoomBlock(withPartition, 40);
@@ -114,7 +114,7 @@ t('a partition never opens a corner panel or moves the floor/ceiling', () => {
 t('the plan draws a partition as a thickness-wide pair of lines, not through the outline', () => {
   const room: RoomSpec = {
     ...baseRoom(),
-    partitions: [{ p1: [500, 2000], p2: [2500, 2000], thickness: 100 }],
+    partitions: [{ points: [[500, 2000], [2500, 2000]], thickness: 100 }],
   };
   const withPart = roomPlan(room);
   const without = roomPlan(baseRoom());
@@ -125,7 +125,7 @@ t('the plan draws a partition as a thickness-wide pair of lines, not through the
 t('the 3D model stands a partition up as one face, full room height', () => {
   const room: RoomSpec = {
     ...baseRoom(),
-    partitions: [{ p1: [500, 2000], p2: [2500, 2000], thickness: 100 }],
+    partitions: [{ points: [[500, 2000], [2500, 2000]], thickness: 100 }],
   };
   const job: JobSpec = { jobNo: 'TEST', density: 40, rooms: [room] };
   const m = model3d(job);
@@ -139,7 +139,7 @@ t('each partition adds one room height of inner AND outer flashing per end', () 
   const plain = roomFlashing(baseRoom());
   const withOne = roomFlashing({
     ...baseRoom(),
-    partitions: [{ p1: [500, 2000], p2: [2500, 2000], thickness: 100 }],
+    partitions: [{ points: [[500, 2000], [2500, 2000]], thickness: 100 }],
   });
   const h = baseRoom().ext.h;
   const innerPlain = plain.rows.find((r) => r.kind === 'inner')!.rmtr;
@@ -155,9 +155,87 @@ t('a partition still being typed adds no flashing either', () => {
   const plain = roomFlashing(baseRoom());
   const withDraft = roomFlashing({
     ...baseRoom(),
-    partitions: [{ p1: [500, 500], p2: [500, 500], thickness: 100 }], // zero length
+    partitions: [{ points: [[500, 500], [500, 500]], thickness: 100 }], // zero length
   });
   assert.equal(withDraft.totalRmtr, plain.totalRmtr);
+});
+
+/*
+ * A bent (L-shaped) partition — a chain of 3+ points, one per straight run.
+ * The shop, 28 December 2026: a bend is a plain butt join, exactly like two
+ * separate straight partitions that happen to touch — no mitred corner panel
+ * of its own. So each run prices and draws exactly as a standalone partition
+ * would (see `partitionSegments` in types.ts), and only flashing treats the
+ * whole chain as one partition, since its two true free ends are the
+ * chain's own first and last point, not every segment's.
+ */
+
+t('a bent partition prices each straight run as its own Outer/Inner pair', () => {
+  const room: RoomSpec = {
+    ...baseRoom(),
+    // an L: 1500mm right, then 1000mm down
+    partitions: [{ points: [[500, 1000], [2000, 1000], [2000, 2000]], thickness: 100 }],
+  };
+  const block = buildRoomBlock(room, 40);
+  const outers = block.rows.filter((r) => r.desc === 'Partition Wall (Outer)');
+  assert.equal(outers.length, 2, 'two different-length runs should print two rows');
+  const widths = outers.map((r) => r.panelW ?? 0).sort((a, b) => a - b);
+  assert.deepEqual(widths, [1000, 1500]);
+  assert.ok(outers.every((r) => r.panelQty === 1));
+});
+
+t('a bend does not open its own corner panel, same as a straight partition', () => {
+  const withBend: RoomSpec = {
+    ...baseRoom(),
+    partitions: [{ points: [[500, 1000], [2000, 1000], [2000, 2000]], thickness: 100 }],
+  };
+  const without: RoomSpec = baseRoom();
+  const a = buildRoomBlock(withBend, 40);
+  const b = buildRoomBlock(without, 40);
+  const strip = (block: typeof a) =>
+    block.rows.filter((r) => !r.desc.startsWith('Partition Wall'));
+  assert.deepEqual(strip(a), strip(b));
+});
+
+t('a bend still only counts two free ends of flashing, not one per run', () => {
+  const plain = roomFlashing(baseRoom());
+  const straight = roomFlashing({
+    ...baseRoom(),
+    partitions: [{ points: [[500, 1000], [2500, 1000]], thickness: 100 }],
+  });
+  const bent = roomFlashing({
+    ...baseRoom(),
+    // same two actual free ends as the straight one above, just bent midway
+    partitions: [{ points: [[500, 1000], [2000, 1000], [2500, 2000]], thickness: 100 }],
+  });
+  const innerStraight = straight.rows.find((r) => r.kind === 'inner')!.rmtr;
+  const innerBent = bent.rows.find((r) => r.kind === 'inner')!.rmtr;
+  const innerPlain = plain.rows.find((r) => r.kind === 'inner')!.rmtr;
+  assert.ok(Math.abs(innerBent - innerPlain - (innerStraight - innerPlain)) < 1e-9);
+});
+
+t('the plan draws a bent partition as one pair of lines per run', () => {
+  const room: RoomSpec = {
+    ...baseRoom(),
+    partitions: [{ points: [[500, 1000], [2000, 1000], [2000, 2000]], thickness: 100 }],
+  };
+  const withBend = roomPlan(room);
+  const without = roomPlan(baseRoom());
+  // two runs x two lines each (the thickness-wide pair)
+  assert.equal(withBend.lines.length, without.lines.length + 4);
+  assert.ok(withBend.notes.some((n) => n.text === '1500 x 100 PARTITION'));
+  assert.ok(withBend.notes.some((n) => n.text === '1000 x 100 PARTITION'));
+});
+
+t('the 3D model stands a bent partition up as one face per run', () => {
+  const room: RoomSpec = {
+    ...baseRoom(),
+    partitions: [{ points: [[500, 1000], [2000, 1000], [2000, 2000]], thickness: 100 }],
+  };
+  const job: JobSpec = { jobNo: 'TEST', density: 40, rooms: [room] };
+  const m = model3d(job);
+  const faces = m.faces.filter((f) => f.kind === 'partition');
+  assert.equal(faces.length, 2, 'one face per straight run');
 });
 
 console.log(`\n  ${passed} passed`);
